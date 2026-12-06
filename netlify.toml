@@ -1,0 +1,46 @@
+# Netlify serves the React client. The API runs on Render (see README "Deploy: Netlify + Render");
+# Netlify forwards /api/* to it, so the browser only ever talks to the Netlify address (one origin, no CORS,
+# and the SameSite=Strict session cookie keeps working).
+
+[build]
+  command = "npm run build -w client"
+  publish = "client/dist"
+
+[build.environment]
+  # The test-only MongoDB binary isn't needed to build the client.
+  MONGOMS_DISABLE_POSTINSTALL = "1"
+
+# 1. API → Render. CHANGE the host if your Render service URL is different.
+#    `signed` names a Netlify environment variable; its value must equal PROXY_SIGNATURE_SECRET on Render.
+#    Netlify then signs every proxied request, and the API refuses requests that skipped Netlify.
+[[redirects]]
+  from = "/api/*"
+  to = "https://ifeed-api.onrender.com/api/:splat"
+  status = 200
+  force = true
+  signed = "API_SIGNATURE_TOKEN"
+
+# 2. Client-side routes (/history, /alerts, …) → the single-page app.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+# Same security headers the Express server sends with helmet.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Content-Security-Policy = "default-src 'self'; base-uri 'self'; font-src 'self' https: data:; form-action 'self'; frame-ancestors 'self'; img-src 'self' data:; object-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self'; connect-src 'self'"
+    Strict-Transport-Security = "max-age=31536000; includeSubDomains"
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "SAMEORIGIN"
+    Referrer-Policy = "no-referrer"
+    Cross-Origin-Opener-Policy = "same-origin"
+    Cross-Origin-Resource-Policy = "same-origin"
+    Origin-Agent-Cluster = "?1"
+    X-Permitted-Cross-Domain-Policies = "none"
+
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

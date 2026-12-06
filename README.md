@@ -1,0 +1,231 @@
+# iFEED Web
+
+Monitoring and manual feeding for the iFEED IoT fish feeder at a fish cage in Marinduque.
+
+- **Field node** (ESP32 at the cage): sensors and feeder motor, LoRa 433 MHz only.
+- **Base node** (ESP32 at the farmer's house): bridges LoRa ↔ Wi-Fi. It is the only client of the device API.
+- **This app**: one Express service that serves the JSON API under `/api` and the React client from the same origin.
+
+```
+browser ──HTTPS(cookie)──▶ Express ──▶ MongoDB Atlas
+base node ──HTTPS(X-Device-Key)──▶ /api/device/*
+```
+
+Device API contract for the firmware: [docs/device-api.md](docs/device-api.md).
+
+## Repository layout
+
+| Path | What |
+|---|---|
+| `server/` | Express 5 + Mongoose 9 API, sweeper job, Vitest tests |
+| `client/` | Vite + React 19 + React Router (declarative) + TanStack Query + Tailwind v4 |
+| `tools/` | `seed.ts` (first admin + device) and `simulate-device.ts` (fake base node) |
+| `docs/` | Device API contract |
+
+## Local setup
+
+Requirements: Node.js 26 LTS (see `.nvmrc`) and a MongoDB connection string (Atlas free tier works, see below).
+
+```bash
+npm install
+```
+
+```bash
+cp .env.example .env
+```
+
+Edit `.env`: set `MONGODB_URI`, a random `JWT_SECRET` (≥ 32 chars), and the `SEED_ADMIN_*` values. Then:
+
+```bash
+npm run seed
+```
+
+`npm run seed` prints the device API key **once**. Put it in `SIM_DEVICE_KEY` in `.env` (and later in the base node firmware).
+
+Start the API server and the client together (output is prefixed `[server]` / `[client]`; Ctrl-C stops both):
+
+```bash
+npm run dev
+```
+
+Then, in a second terminal, start the fake base node if you have no hardware:
+
+```bash
+npm run simulate
+```
+
+Open the URL Vite prints (http://localhost:5173 unless that port is taken) and sign in with the seeded admin.
+The Vite dev server proxies `/api` to the API on port 3000. `npm run dev:server` and `npm run dev:client` still run each one alone.
+
+`npm run simulate -- --steady` disables random outages, jams, and lost acks.
+
+### Demo login on the sign-in page
+
+For a demo, set `DEMO_EMAIL` and `DEMO_PASSWORD` in `.env` (usually the seeded admin) and restart the server.
+The login page then shows them with a **Fill in demo login** button. Anyone who opens the site can read them,
+so leave both empty for a real deployment (the default). Setting only one of them stops the server at startup.
+
+### Tests
+
+```bash
+npm test
+```
+
+Vitest with Supertest and mongodb-memory-server. The first run downloads a MongoDB binary (~800 MB).
+The tests cover ingest (duplicates, future timestamps, alert open/auto-resolve), the full command lifecycle
+(delivered, executed, expired, unconfirmed, late ack, idempotent ack, cooldown, one-pending rule, concurrency), and RBAC
+(roles, and device keys vs. user sessions being non-interchangeable).
+
+## MongoDB Atlas setup
+
+1. Create a free **M0** cluster. Pick the region nearest to your host (e.g. Singapore `ap-southeast-1`).
+2. **Database Access** → add user `ifeed_app` with a generated password, role *Read and write to any database*
+   (or scope it to the `ifeed` database).
+3. **Network Access** → add your host's outbound IPs. `0.0.0.0/0` works for hosts with changing IPs, but then rely on a strong password.
+4. **Connect → Drivers** → copy the `mongodb+srv://…` string, insert the password, and add the database name:
+   `mongodb+srv://ifeed_app:<password>@<cluster>.mongodb.net/ifeed?retryWrites=true&w=majority`
+5. Indexes (unique keys, the 365-day TTL on readings, the one-active-alert and one-pending-command rules) are created automatically when the server starts.
+
+All timestamps are stored in UTC. The UI shows them in Asia/Manila.
+
+## Production build and deployment
+
+```bash
+npm run build && npm start
+```
+
+`build` type-checks and bundles the client into `client/dist`, then compiles the server to `server/dist`.
+`start` runs `server/dist/index.js`, which serves `/api` and the built client on `PORT` (one origin, no CORS).
+`.env` is loaded if present; on a host, set real environment variables instead.
+
+Any Node host works (Render, Railway, Fly.io, a VPS). Example for **Render** (Web Service):
+
+| Setting | Value |
+|---|---|
+| Build command | `npm ci && npm run build` |
+| Start command | `npm start` |
+| Health check path | `/api/health` |
+| Env vars | `NODE_ENV=production`, `MONGODB_URI`, `JWT_SECRET`, `TRUST_PROXY=1` |
+
+Notes:
+
+- **Run exactly one instance.** The sweeper job and rate limiters run in-process (see decisions below).
+- `TRUST_PROXY` is the number of reverse proxies in front of the app. Rate limits are per client IP, so this must be right: usually `1` on PaaS, `0` when exposed directly.
+- The session cookie is `Secure`, so production must be served over HTTPS (all PaaS hosts do this). `http://localhost` works for local testing because browsers treat it as secure.
+- Enable gzip/brotli at the host or CDN if it is available. It noticeably helps slow rural connections.
+- Leave `DEMO_EMAIL` / `DEMO_PASSWORD` unset in production. When set, the login page shows them to everyone.
+- Run `npm run seed` once against the production database (from your machine with the production `MONGODB_URI`).
+
+## Deploy: Netlify + Render
+
+Netlify only hosts static files and short-lived functions. It can't keep the Express server running, and the server
+needs that for the 60-second sweeper and the base node polling every 3 s. So the split is:
+
+- **Netlify** serves the React client and forwards `/api/*` to the API ([netlify.toml](netlify.toml)).
+  Browsers and the base node only use the Netlify address, so there's still one origin and the session cookie works unchanged.
+- **Render** (free Web Service) runs the API and the sweeper.
+
+Both deploy from a Git repository (GitHub, GitLab, or Bitbucket), so push this project to one first.
+
+First, generate one shared secret for the proxy signature:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+```
+
+**1. Render** (New → Web Service → your repository):
+
+| Setting | Value |
+|---|---|
+| Name | `ifeed-api` (gives `https://ifeed-api.onrender.com`) |
+| Build command | `npm ci && npm run build -w server` |
+| Start command | `npm start` |
+| Health check path | `/api/health` |
+| Env vars | `NODE_ENV=production`, `MONGODB_URI`, `JWT_SECRET`, `TRUST_PROXY=2`, `PROXY_SIGNATURE_SECRET=<the secret>`, `MONGOMS_DISABLE_POSTINSTALL=1` |
+
+`TRUST_PROXY=2` because each request passes two proxies: Netlify, then Render's load balancer.
+In Atlas **Network Access**, allow Render's outbound IPs (or `0.0.0.0/0` with a strong password).
+
+**2. Netlify** (Add new project → Import from Git → your repository):
+
+- Build settings come from `netlify.toml`. Node 26 comes from `.nvmrc`.
+- If Render gave your service a different URL, change the `to =` host in `netlify.toml` first.
+- **Site configuration → Environment variables:** add `API_SIGNATURE_TOKEN` = the same secret. Then redeploy.
+
+**3. Finish:**
+
+- Run `npm run seed` once from your machine with the Atlas `MONGODB_URI`.
+- Point the base node at `https://<your-site>.netlify.app/api/device`, **not** the Render address.
+  With `PROXY_SIGNATURE_SECRET` set, the API answers `403` to anything that skipped Netlify (except `/api/health`).
+  That's what keeps the per-IP rate limits honest: `X-Forwarded-For` is only trusted when the request came through Netlify.
+- Render's free tier sleeps after about 15 minutes without traffic. The base node's polling keeps it awake.
+  Without a device, the first page load after a quiet spell can take up to a minute, or fail once while the API wakes up.
+
+## Roles
+
+| | admin | staff | technician |
+|---|:-:|:-:|:-:|
+| View dashboard, history, alerts | ✓ | ✓ | ✓ |
+| Acknowledge alerts | ✓ | ✓ | ✓ |
+| Feed now | ✓ | ✓ | |
+| Diagnostics (RSSI, SNR, firmware, last seen) | ✓ | | ✓ |
+| CSV export | ✓ | | ✓ |
+| Settings, users, device key rotation | ✓ | | |
+
+Enforced on the server. The UI also hides controls a role can't use.
+
+## Alert rules
+
+Evaluated on the newest stored reading after each upload. At most one open or acknowledged alert per (device, type).
+Alerts resolve automatically once the value is back past the limit **by a margin** (hysteresis). A value hovering at a limit
+(battery at 12.0 V overnight, water at 32 °C) therefore stays one alert instead of flapping between open and resolved.
+
+| Type | Opens when | Resolves when | Severity |
+|---|---|---|---|
+| `temp_high` / `temp_low` | outside `tempMinC`–`tempMaxC` (24–32 °C) | 0.5 °C back inside | critical |
+| `turbidity` | below `turbidityAlertBelowV` (disabled while `null`) | 0.1 V above it, or disabled | warning |
+| `feed_low` | below `feedLowPct` (20 %) | 5 % above it | warning |
+| `battery_low` | below `batteryLowV` (12.0 V) | 0.2 V above it | warning |
+| `feed_jam` | `feed_jam` event | next successful feed | critical |
+| `device_offline` | no contact for `offlineAfterMin` (5 min) | next contact | critical |
+
+The margins are `RESOLVE_MARGIN` in `server/src/modules/alerts/service.ts`.
+Dashboard cards judge the current value against the limits only, so a card can read OK while its alert is still open inside the margin.
+Temperature cards also show **warning** within 1 °C of a limit.
+
+## Decisions and simplifications
+
+Choices made where the spec was open:
+
+- **Manual portions are presets only:** 500 g, 1 kg, 2 kg and 3 kg (`PORTION_PRESETS_G` in `server/src/modules/feed/service.ts`). The original spec had a number input
+  and a 500 g maximum; there is now no number input, the server rejects any other amount, and `portionMaxG` defaults to 3000 g.
+  `portionMinG` and `portionMaxG` only narrow the list: a preset outside them is hidden and refused.
+- **Device timestamps are Unix seconds** (integers), both ways. They're the easiest for ESP32 firmware.
+- **Future readings are rejected per item**, not per batch, and counted in an extra `rejected` field in the response.
+  Rejecting a whole batch for one bad RTC value would leave the base node retrying it forever.
+- **Out-of-range sensor values become `null`** instead of failing validation (e.g. DS18B20 `-127`), for the same reason.
+- **Firmware version** comes from an optional `firmwareVersion` field on the `boot` event. The spec defines the field but not how it's reported.
+- **Web-command feedings are recorded from the ack**, as a `manual_web` FeedEvent. A device `feed` event carrying the same `commandId` is de-duplicated.
+- **Cooldown** counts from the latest manual feeding (web or cage button), and also from any `unconfirmed` command, since it might have fed.
+  A failed command that dispensed nothing doesn't start the cooldown.
+- **Portion-limit violations return 409** like the other blocked-feed reasons (the spec lists them together), with a `code`
+  (`portion`, `offline`, `pending`, `cooldown`) for the UI.
+- **Stale vs. offline:** *offline* means the base node hasn't called in for `offlineAfterMin`. *Stale* means it's calling in,
+  but the newest reading is older than that (e.g. the LoRa link to the cage is down).
+- **Diagnostics are server-filtered:** RSSI, SNR, firmware, and last-seen are left out of `/api/devices` for staff.
+- **Devices that have never connected** don't get an offline alert. They aren't installed yet.
+- **One-pending-command and one-active-alert** rules are enforced by partial unique indexes, so they also hold under concurrent requests.
+- **Feed-event listing** without `from` returns the most recent events (used for "last 5 feedings").
+- **Sparklines are plain SVG.** Recharts is loaded only on the History page, to keep the dashboard light.
+- **No compression middleware.** It would add a dependency; enable compression at the host instead.
+- **Rate limits and the sweeper are in-process.** That's correct for a single instance. Scaling out would need a shared rate-limit store and a single job runner.
+- **Users are never deleted**, only deactivated. Deactivation and role changes take effect on the user's next request.
+  Admins can't deactivate or demote themselves.
+
+## Extension points (out of scope for v1)
+
+- **Feeding schedules:** add a `schedule` field to `Device.settings` and a device endpoint to fetch it; FeedEvents already record `source: "schedule"`.
+- **Notifications (SMS/push):** call a notifier from `openAlert()` in `server/src/modules/alerts/service.ts`. It's the single place alerts are created.
+- **Turbidity calibration:** fill `Reading.turbidityNtu` at ingest once a volts→NTU curve exists.
+- **Live updates:** clients poll today (15 s, 2 s while a feed is active). WebSockets/SSE could replace the polling hooks in `client/src/api/hooks.ts`.
+- **More devices:** the schema, API, and UI (device picker in the header) already handle several.
