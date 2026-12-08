@@ -1,4 +1,4 @@
-import { BatteryMedium, Droplets, Package, Thermometer } from 'lucide-react';
+import { BatteryMedium, Droplets, FlaskConical, Package, Thermometer } from 'lucide-react';
 import { Link } from 'react-router';
 import { useAlerts, useRecentFeedEvents, useRecentReadings } from '../api/hooks.ts';
 import type { User } from '../api/types.ts';
@@ -10,7 +10,7 @@ import { MetricCard } from '../components/MetricCard.tsx';
 import { PageMessage } from '../components/PageMessage.tsx';
 import { useCurrentDevice } from '../lib/device.tsx';
 import { formatDateTime, formatValue } from '../lib/format.ts';
-import { batteryLevel, feedLevelLevel, freshness, temperatureLevel, turbidityLevel } from '../lib/status.ts';
+import { batteryLevel, feedLevelLevel, freshness, phLevel, temperatureLevel, turbidityLevel } from '../lib/status.ts';
 import { useNow } from '../lib/useNow.ts';
 
 export function DashboardPage({ user }: { user: User }) {
@@ -32,6 +32,9 @@ export function DashboardPage({ user }: { user: User }) {
   const points = readings.data?.points ?? [];
   const asOf = r ? formatDateTime(r.ts) : null;
   const canFeed = user.role === 'admin' || user.role === 'staff';
+  // Only shown once the device has reported these sensors (the current field node has neither).
+  const hasFeedLevel = device.sensors.includes('feedLevelPct');
+  const hasBattery = device.sensors.includes('batteryV');
   const deviceAlerts = (alerts.data?.alerts ?? []).filter((a) => a.deviceId === device.deviceId);
 
   return (
@@ -39,7 +42,7 @@ export function DashboardPage({ user }: { user: User }) {
       <DataAgeBanner device={device} serverNowMs={serverNow} fetchFailed={query.isRefetchError} />
       <main className="mx-auto flex max-w-5xl flex-col gap-4 p-4">
         <h1 className="sr-only">Dashboard</h1>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <MetricCard
             title="Water temperature"
             icon={<Thermometer aria-hidden className="size-5" />}
@@ -53,45 +56,61 @@ export function DashboardPage({ user }: { user: User }) {
             field="temperatureC"
           />
           <MetricCard
+            title="pH"
+            icon={<FlaskConical aria-hidden className="size-5" />}
+            value={formatValue(r?.ph, 2)}
+            unit=""
+            level={phLevel(r?.ph ?? null, s)}
+            live={live}
+            asOf={asOf}
+            limits={`Safe range ${s.phMin}–${s.phMax}`}
+            points={points}
+            field="ph"
+          />
+          <MetricCard
             title="Turbidity"
             icon={<Droplets aria-hidden className="size-5" />}
-            value={formatValue(r?.turbidityV, 2)}
-            unit="V"
-            level={turbidityLevel(r?.turbidityV ?? null, s)}
+            value={formatValue(r?.turbidityNtu, 0)}
+            unit="NTU"
+            level={turbidityLevel(r?.turbidityNtu ?? null, s)}
             live={live}
             asOf={asOf}
             limits={
-              s.turbidityAlertBelowV === null
-                ? 'Sensor not calibrated yet — lower volts means murkier water. No alerts.'
-                : `Alert below ${s.turbidityAlertBelowV} V (lower = murkier)`
+              s.turbidityAlertAboveNtu === null
+                ? 'Higher = murkier. No alert set (add a limit in Settings).'
+                : `Higher = murkier. Alert above ${s.turbidityAlertAboveNtu} NTU.`
             }
             points={points}
-            field="turbidityV"
+            field="turbidityNtu"
           />
-          <MetricCard
-            title="Feed level"
-            icon={<Package aria-hidden className="size-5" />}
-            value={formatValue(r?.feedLevelPct, 0)}
-            unit="%"
-            level={feedLevelLevel(r?.feedLevelPct ?? null, s)}
-            live={live}
-            asOf={asOf}
-            limits={`Refill alert below ${s.feedLowPct}%`}
-            points={points}
-            field="feedLevelPct"
-          />
-          <MetricCard
-            title="Battery"
-            icon={<BatteryMedium aria-hidden className="size-5" />}
-            value={formatValue(r?.batteryV, 2)}
-            unit="V"
-            level={batteryLevel(r?.batteryV ?? null, s)}
-            live={live}
-            asOf={asOf}
-            limits={`Low below ${s.batteryLowV} V`}
-            points={points}
-            field="batteryV"
-          />
+          {hasFeedLevel && (
+            <MetricCard
+              title="Feed level"
+              icon={<Package aria-hidden className="size-5" />}
+              value={formatValue(r?.feedLevelPct, 0)}
+              unit="%"
+              level={feedLevelLevel(r?.feedLevelPct ?? null, s)}
+              live={live}
+              asOf={asOf}
+              limits={`Refill alert below ${s.feedLowPct}%`}
+              points={points}
+              field="feedLevelPct"
+            />
+          )}
+          {hasBattery && (
+            <MetricCard
+              title="Battery"
+              icon={<BatteryMedium aria-hidden className="size-5" />}
+              value={formatValue(r?.batteryV, 2)}
+              unit="V"
+              level={batteryLevel(r?.batteryV ?? null, s)}
+              live={live}
+              asOf={asOf}
+              limits={`Low below ${s.batteryLowV} V`}
+              points={points}
+              field="batteryV"
+            />
+          )}
         </div>
 
         {canFeed && <FeedPanel device={device} />}

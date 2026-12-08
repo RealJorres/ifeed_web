@@ -9,7 +9,9 @@ export const settingsBody = z
   .strictObject({
     tempMinC: z.number().min(0).max(45),
     tempMaxC: z.number().min(0).max(45),
-    turbidityAlertBelowV: z.number().min(0).max(5).nullable(),
+    phMin: z.number().min(0).max(14),
+    phMax: z.number().min(0).max(14),
+    turbidityAlertAboveNtu: z.number().min(0).max(4000).nullable(),
     feedLowPct: z.number().min(0).max(100),
     batteryLowV: z.number().min(0).max(30),
     portionMinG: z.number().int().min(1).max(5000),
@@ -19,6 +21,7 @@ export const settingsBody = z
     offlineAfterMin: z.number().int().min(1).max(1440),
   })
   .refine((s) => s.tempMinC < s.tempMaxC, { message: 'Minimum temperature must be below maximum', path: ['tempMinC'] })
+  .refine((s) => s.phMin < s.phMax, { message: 'Minimum pH must be below maximum', path: ['phMin'] })
   .refine((s) => s.portionMinG <= s.portionMaxG, {
     message: 'Minimum portion must not exceed maximum',
     path: ['portionMinG'],

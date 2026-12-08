@@ -11,10 +11,15 @@ export function temperatureLevel(v: number | null, s: DeviceSettings): Level {
   return 'ok';
 }
 
-export function turbidityLevel(v: number | null, s: DeviceSettings): Level {
+export function phLevel(v: number | null, s: DeviceSettings): Level {
   if (v === null) return 'unknown';
-  if (s.turbidityAlertBelowV === null) return 'ok';
-  return v < s.turbidityAlertBelowV ? 'warning' : 'ok';
+  return v < s.phMin || v > s.phMax ? 'warning' : 'ok';
+}
+
+export function turbidityLevel(ntu: number | null, s: DeviceSettings): Level {
+  if (ntu === null) return 'unknown';
+  if (s.turbidityAlertAboveNtu === null) return 'ok';
+  return ntu > s.turbidityAlertAboveNtu ? 'warning' : 'ok';
 }
 
 export function feedLevelLevel(v: number | null, s: DeviceSettings): Level {

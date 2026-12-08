@@ -102,7 +102,7 @@ Any Node host works (Render, Railway, Fly.io, a VPS). Example for **Render** (We
 
 | Setting | Value |
 |---|---|
-| Build command | `npm ci && npm run build` |
+| Build command | `npm ci --include=dev && npm run build` |
 | Start command | `npm start` |
 | Health check path | `/api/health` |
 | Env vars | `NODE_ENV=production`, `MONGODB_URI`, `JWT_SECRET`, `TRUST_PROXY=1` |
@@ -138,7 +138,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 | Setting | Value |
 |---|---|
 | Name | `ifeed-api` (gives `https://ifeed-api.onrender.com`) |
-| Build command | `npm ci && npm run build -w server` |
+| Build command | `npm ci --include=dev && npm run build -w server` |
 | Start command | `npm start` |
 | Health check path | `/api/health` |
 | Env vars | `NODE_ENV=production`, `MONGODB_URI`, `JWT_SECRET`, `TRUST_PROXY=2`, `PROXY_SIGNATURE_SECRET=<the secret>`, `MONGOMS_DISABLE_POSTINSTALL=1` |
@@ -161,7 +161,34 @@ In Atlas **Network Access**, allow Render's outbound IPs (or `0.0.0.0/0` with a 
 - Render's free tier sleeps after about 15 minutes without traffic. The base node's polling keeps it awake.
   Without a device, the first page load after a quiet spell can take up to a minute, or fail once while the API wakes up.
 
-## Roles
+## Base node firmware
+
+[`firmware/base_node/`](firmware/base_node/) is the receiver sketch with Wi-Fi upload added. LoRa reception, the SD log
+and the LCD work as before; a second task on core 0 uploads the SD log to the website.
+
+1. Copy `secrets.example.h` to `secrets.h` (same folder; it's git-ignored) and fill in the Wi-Fi name and password,
+   the device key from `npm run seed`, and the Netlify address (`ifeed.netlify.app`, not the Render one).
+2. Arduino IDE: board **ESP32 Dev Module**; libraries **LoRa** (Sandeep Mistry) and **LiquidCrystal I2C**.
+   Wi-Fi, HTTPS and SD come with the ESP32 board package. Open `base_node.ino` and upload.
+3. **Set the field node's clock to Philippine time** (`T2026-12-06 01:20:00` in its Serial Monitor). The base node
+   subtracts 8 hours to get UTC. A wrong RTC shows up as `rejected` readings on the base node's Serial Monitor.
+
+How it behaves:
+
+- **Nothing is lost offline.** `/upload_pos.txt` on the SD card records how much of `/base_log.csv` is uploaded.
+  After an outage it catches up in batches of 100. Without an SD card, up to 20 minutes of readings wait in RAM.
+- **First run starts from new rows**, so bench-test rows already on the card don't reach the website.
+  Set `UPLOAD_EXISTING_ROWS_ON_FIRST_RUN = true` to upload them too.
+- **LCD row 4** shows `R:<RSSI> SD:OK WEB:OK`. `WEB:--` = no Wi-Fi, `WEB:KEY` = wrong or rotated device key,
+  `WEB:ERR` = server or connection problem (it retries, backing off from 10 s to 60 s).
+- **Heartbeat:** with nothing to upload it calls `/api/device/ping` every minute, so the site shows it online.
+- **Diagnostics** on the website shows firmware `base-1.0.0` after the first boot message.
+- **HTTPS is verified** against DigiCert Global Root G2, the root of the `*.netlify.app` certificate (valid until 2038).
+  If uploads ever fail with a TLS/connection error while the site works in a browser, Netlify has changed
+  certificate authority: replace `ROOT_CA` with the new root (browser padlock → certificate → top of the chain → export PEM).
+- **Feed Now isn't wired up yet.** The field node can't receive commands, so the base node doesn't fetch them,
+  and a web feed request expires with "Nothing was fed". That needs LoRa receive, motor control and an ack on the field node.
+
 
 | | admin | staff | technician |
 |---|:-:|:-:|:-:|
@@ -183,7 +210,8 @@ Alerts resolve automatically once the value is back past the limit **by a margin
 | Type | Opens when | Resolves when | Severity |
 |---|---|---|---|
 | `temp_high` / `temp_low` | outside `tempMinC`–`tempMaxC` (24–32 °C) | 0.5 °C back inside | critical |
-| `turbidity` | below `turbidityAlertBelowV` (disabled while `null`) | 0.1 V above it, or disabled | warning |
+| `ph_low` / `ph_high` | outside `phMin`–`phMax` (6.5–8.5) | 0.2 back inside | warning |
+| `turbidity` | above `turbidityAlertAboveNtu` NTU (off while `null`) | 10 NTU below it, or turned off | warning |
 | `feed_low` | below `feedLowPct` (20 %) | 5 % above it | warning |
 | `battery_low` | below `batteryLowV` (12.0 V) | 0.2 V above it | warning |
 | `feed_jam` | `feed_jam` event | next successful feed | critical |
@@ -197,6 +225,12 @@ Temperature cards also show **warning** within 1 °C of a limit.
 
 Choices made where the spec was open:
 
+- **Sensors match the iFEED field node:** water temperature, pH (with the probe's Po voltage) and turbidity
+  (volts and the node's NTU estimate). The pH range defaults to 6.5–8.5, a common range for warm-water fish farming;
+  set your own in Settings. Turbidity alerts are off until you set an NTU limit, since NTU depends on `TURB_CLEAR_V`
+  being calibrated in the field node.
+- **Feed level and battery stay hidden until a device reports them.** The current field node has neither sensor.
+  `Device.sensors` records each sensor a device has ever sent a value for; the cards, charts and alerts appear once it does.
 - **Manual portions are presets only:** 500 g, 1 kg, 2 kg and 3 kg (`PORTION_PRESETS_G` in `server/src/modules/feed/service.ts`). The original spec had a number input
   and a 500 g maximum; there is now no number input, the server rejects any other amount, and `portionMaxG` defaults to 3000 g.
   `portionMinG` and `portionMaxG` only narrow the list: a preset outside them is hidden and refused.
@@ -226,6 +260,5 @@ Choices made where the spec was open:
 
 - **Feeding schedules:** add a `schedule` field to `Device.settings` and a device endpoint to fetch it; FeedEvents already record `source: "schedule"`.
 - **Notifications (SMS/push):** call a notifier from `openAlert()` in `server/src/modules/alerts/service.ts`. It's the single place alerts are created.
-- **Turbidity calibration:** fill `Reading.turbidityNtu` at ingest once a volts→NTU curve exists.
 - **Live updates:** clients poll today (15 s, 2 s while a feed is active). WebSockets/SSE could replace the polling hooks in `client/src/api/hooks.ts`.
 - **More devices:** the schema, API, and UI (device picker in the header) already handle several.

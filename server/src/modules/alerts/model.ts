@@ -3,6 +3,8 @@ import mongoose, { Schema } from 'mongoose';
 export const ALERT_TYPES = [
   'temp_high',
   'temp_low',
+  'ph_low',
+  'ph_high',
   'turbidity',
   'feed_low',
   'battery_low',

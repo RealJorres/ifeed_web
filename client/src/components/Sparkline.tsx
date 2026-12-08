@@ -1,9 +1,7 @@
-import type { ReadingPoint } from '../api/types.ts';
-
-type Field = 'temperatureC' | 'turbidityV' | 'feedLevelPct' | 'batteryV';
+import type { ChartField, ReadingPoint } from '../api/types.ts';
 
 /** A tiny 24 h trend line. Plain SVG keeps the dashboard light on slow connections. */
-export function Sparkline({ points, field, label }: { points: ReadingPoint[]; field: Field; label: string }) {
+export function Sparkline({ points, field, label }: { points: ReadingPoint[]; field: ChartField; label: string }) {
   const values = points.flatMap((p) => (p[field] === null ? [] : [{ t: Date.parse(p.ts), v: p[field] as number }]));
   if (values.length < 2) {
     return <p className="h-10 text-sm text-slate-600">Not enough data for a 24 h trend.</p>;

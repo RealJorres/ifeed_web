@@ -47,7 +47,7 @@ type CheckState = 'breached' | 'cleared' | 'hold';
  * How far a value must move back past its limit before an open alert resolves, so a
  * reading hovering at the limit (e.g. battery at 12.0 V overnight) doesn't flap open/resolved.
  */
-export const RESOLVE_MARGIN = { tempC: 0.5, turbidityV: 0.1, feedPct: 5, batteryV: 0.2 } as const;
+export const RESOLVE_MARGIN = { tempC: 0.5, ph: 0.2, turbidityNtu: 10, feedPct: 5, batteryV: 0.2 } as const;
 
 function aboveLimit(v: number | null, limit: number, margin: number): CheckState {
   if (v === null) return 'hold';
@@ -62,7 +62,8 @@ function belowLimit(v: number | null, limit: number, margin: number): CheckState
 /** Threshold checks for one reading. Shared rules: README "Alert rules". */
 export function readingChecks(r: ReadingRecord, s: DeviceSettings): Check[] {
   const t = r.temperatureC;
-  const turb = r.turbidityV;
+  const ph = r.ph;
+  const turb = r.turbidityNtu;
   const feed = r.feedLevelPct;
   const batt = r.batteryV;
   return [
@@ -81,13 +82,29 @@ export function readingChecks(r: ReadingRecord, s: DeviceSettings): Check[] {
       message: `Water temperature ${t?.toFixed(1)} °C is below the ${s.tempMinC} °C limit.`,
     },
     {
+      type: 'ph_low',
+      severity: 'warning',
+      value: ph,
+      state: belowLimit(ph, s.phMin, RESOLVE_MARGIN.ph),
+      message: `Water pH ${ph?.toFixed(2)} is below the ${s.phMin} limit (too acidic).`,
+    },
+    {
+      type: 'ph_high',
+      severity: 'warning',
+      value: ph,
+      state: aboveLimit(ph, s.phMax, RESOLVE_MARGIN.ph),
+      message: `Water pH ${ph?.toFixed(2)} is above the ${s.phMax} limit (too alkaline).`,
+    },
+    {
       type: 'turbidity',
       severity: 'warning',
       value: turb,
-      // Disabled (and any open alert resolved) until a calibrated threshold is set.
+      // Off (and any open alert resolved) while no limit is set.
       state:
-        s.turbidityAlertBelowV === null ? 'cleared' : belowLimit(turb, s.turbidityAlertBelowV, RESOLVE_MARGIN.turbidityV),
-      message: `Water looks murky: turbidity sensor at ${turb?.toFixed(2)} V (alert below ${s.turbidityAlertBelowV} V).`,
+        s.turbidityAlertAboveNtu === null
+          ? 'cleared'
+          : aboveLimit(turb, s.turbidityAlertAboveNtu, RESOLVE_MARGIN.turbidityNtu),
+      message: `Water looks murky: turbidity ${turb?.toFixed(0)} NTU (alert above ${s.turbidityAlertAboveNtu} NTU).`,
     },
     {
       type: 'feed_low',

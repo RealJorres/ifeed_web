@@ -1,10 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { trusted } from '../../db.ts';
 import { HttpError } from '../../lib/http.ts';
 import { Alert } from '../alerts/model.ts';
 import { availablePortions, feedAvailability } from '../feed/service.ts';
 import { latestReading } from '../readings/service.ts';
 import type { Role } from '../users/model.ts';
-import { Device, isOnline, type DeviceRecord, type DeviceSettings } from './model.ts';
+import { DEFAULT_SETTINGS, Device, isOnline, type DeviceRecord, type DeviceSettings } from './model.ts';
 
 /** 32 random bytes, base64url. Shown once; only its SHA-256 is stored. */
 export function generateDeviceKey(): { key: string; hash: string } {
@@ -14,6 +15,23 @@ export function generateDeviceKey(): { key: string; hash: string } {
 
 export function hashDeviceKey(key: string): string {
   return createHash('sha256').update(key, 'utf8').digest('hex');
+}
+
+/**
+ * Devices are read with lean(), which doesn't apply schema defaults, so give devices created before a
+ * setting (or the sensors list) existed their default values. Runs once at startup; cheap when nothing is missing.
+ */
+export async function backfillDeviceDefaults(): Promise<void> {
+  const missing = <T>(path: string, value: T) =>
+    Device.updateMany({ [path]: trusted({ $exists: false }) }, { $set: { [path]: value } });
+  for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) await missing(`settings.${key}`, value);
+  await missing('sensors', []);
+  // Replaced by turbidityAlertAboveNtu (the field node reports NTU, where higher = murkier). It's no longer
+  // in the schema, so Mongoose would drop it from the update: use the driver directly.
+  await Device.collection.updateMany(
+    { 'settings.turbidityAlertBelowV': { $exists: true } },
+    { $unset: { 'settings.turbidityAlertBelowV': '' } },
+  );
 }
 
 export async function getDevice(deviceId: string): Promise<DeviceRecord> {
@@ -45,10 +63,13 @@ export async function listDevicesWithStatus(role: Role, now = new Date()) {
           temperatureC: reading.temperatureC,
           turbidityV: reading.turbidityV,
           turbidityNtu: reading.turbidityNtu,
+          ph: reading.ph,
+          phV: reading.phV,
           feedLevelPct: reading.feedLevelPct,
           batteryV: reading.batteryV,
         },
         openAlertCount,
+        sensors: device.sensors ?? [],
         settings: device.settings,
         feed,
         feedPortionsG: availablePortions(device.settings),

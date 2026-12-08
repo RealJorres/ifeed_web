@@ -56,8 +56,9 @@ export function createApp({ loginLimit = 5, deviceLimit = 120 }: AppOptions = {}
       customLogLevel: (req, res, err) => {
         if (err || res.statusCode >= 500) return 'error';
         if (res.statusCode >= 400) return 'warn';
-        // The base node polls every few seconds; empty polls are noise.
-        return res.statusCode === 204 && req.url === '/api/device/commands/next' ? 'debug' : 'info';
+        // The base node polls every few seconds; empty polls and heartbeats are noise.
+        const quiet = req.url === '/api/device/commands/next' || req.url === '/api/device/ping';
+        return res.statusCode === 204 && quiet ? 'debug' : 'info';
       },
     }),
   );
@@ -74,6 +75,10 @@ export function createApp({ loginLimit = 5, deviceLimit = 120 }: AppOptions = {}
 
   // Base node API: X-Device-Key only.
   const deviceApi = Router();
+  // Heartbeat: deviceAuth already recorded "last seen". Keeps the base node "online" while it has nothing to upload.
+  deviceApi.get('/ping', validate({}), (_req, res) => {
+    res.status(204).end();
+  });
   deviceApi.use(readingDeviceRoutes, feedDeviceRoutes);
   app.use(
     '/api/device',

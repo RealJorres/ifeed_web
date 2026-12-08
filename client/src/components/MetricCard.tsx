@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { ReadingPoint } from '../api/types.ts';
+import type { ChartField, ReadingPoint } from '../api/types.ts';
 import type { Level } from '../lib/status.ts';
 import { Sparkline } from './Sparkline.tsx';
 import { StatusBadge } from './StatusBadge.tsx';
@@ -15,7 +15,7 @@ interface Props {
   asOf: string | null;
   limits: string;
   points: ReadingPoint[];
-  field: 'temperatureC' | 'turbidityV' | 'feedLevelPct' | 'batteryV';
+  field: ChartField;
 }
 
 export function MetricCard({ title, icon, value, unit, level, live, asOf, limits, points, field }: Props) {

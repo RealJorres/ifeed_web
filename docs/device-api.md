@@ -56,9 +56,12 @@ Send 1–200 readings per request, oldest first. After an outage, upload the bac
 |---|---|---|
 | `ts` | integer, Unix s | required |
 | `temperatureC` | number \| null | −55 … 125 |
-| `turbidityV` | number \| null | 0 … 5 (raw volts; lower = murkier) |
-| `feedLevelPct` | number \| null | 0 … 100 |
-| `batteryV` | number \| null | 0 … 30 |
+| `turbidityV` | number \| null | 0 … 5 (sensor volts; lower = murkier) |
+| `turbidityNtu` | number \| null | 0 … 4000 (the field node's NTU estimate; higher = murkier) |
+| `ph` | number \| null | 0 … 14 |
+| `phV` | number \| null | 0 … 5 (pH board Po volts; shown under Diagnostics for calibration) |
+| `feedLevelPct` | number \| null | 0 … 100 (optional sensor) |
+| `batteryV` | number \| null | 0 … 30 (optional sensor) |
 | `rssi` | number \| null | −200 … 0 (dBm, LoRa packet from the cage) |
 | `snr` | number \| null | −50 … 50 (dB) |
 
@@ -72,8 +75,8 @@ Content-Type: application/json
 
 {
   "readings": [
-    { "ts": 1793476800, "temperatureC": 28.31, "turbidityV": 3.72, "feedLevelPct": 64.5, "batteryV": 12.61, "rssi": -101, "snr": 6.5 },
-    { "ts": 1793476810, "temperatureC": 28.29, "turbidityV": 3.70, "feedLevelPct": 64.5, "batteryV": 12.60, "rssi": -99,  "snr": 7.0 }
+    { "ts": 1793476800, "temperatureC": 28.31, "turbidityV": 4.171, "turbidityNtu": 26, "phV": 2.462, "ph": 7.21, "rssi": -101, "snr": 6.5 },
+    { "ts": 1793476810, "temperatureC": 28.29, "turbidityV": 4.168, "turbidityNtu": 30, "phV": 2.465, "ph": 7.20, "rssi": -99,  "snr": 7.0 }
   ]
 }
 ```
@@ -91,6 +94,28 @@ Sending the same batch again:
 ```
 
 Once `accepted + duplicates + rejected` equals the batch size, delete the batch from the buffer.
+
+Leave out sensors the device doesn't have. The dashboard shows feed level and battery only after a device has sent a value for them.
+
+### From the field node's LoRa packet
+
+The field node sends `IFD,<seq>,<YYYY-MM-DD HH:MM:SS>,<temp_c>,<turb_v>,<turb_ntu>,<ph_v>,<ph>`, with an empty field
+when a sensor has no valid reading. The base node turns each packet into one reading:
+
+| Packet field | JSON field | Note |
+|---|---|---|
+| `seq` | (not sent) | Only for counting lost packets on the base node |
+| timestamp | `ts` | **Convert to Unix seconds UTC.** The field node's RTC keeps Philippine time (UTC+8), so subtract 8 h: `DateTime(y, mo, d, h, mi, s).unixtime() - 8 * 3600` with RTClib |
+| `temp_c` | `temperatureC` | |
+| `turb_v` | `turbidityV` | |
+| `turb_ntu` | `turbidityNtu` | |
+| `ph_v` | `phV` | |
+| `ph` | `ph` | |
+| (LoRa) | `rssi`, `snr` | `LoRa.packetRssi()` and `LoRa.packetSnr()` on the base node |
+| empty field | `null` | |
+
+Skipping the 8 h conversion stores every reading 8 hours in the future, so the server rejects them all (`rejected`).
+Two packets with the same RTC second count as one reading (the second is a `duplicate`).
 
 The server checks alert thresholds (temperature, turbidity, feed level, battery) against the **newest reading it holds**,
 so an old reading in a late batch never opens an alert.
@@ -164,6 +189,14 @@ Response `200`:
 If no ack arrives by `expiresAt + 60 s`, the server marks the command **unconfirmed** and tells the user to check the cage before feeding again.
 A queued command that is never picked up by `expiresAt` becomes **expired** ("Nothing was fed").
 
+## Heartbeat
+
+`GET /api/device/ping` → `204 No Content`
+
+Records "last seen" and nothing else. Call it about once a minute when there's nothing to upload, so the website keeps
+showing the base node online (and reports a quiet field node as *stale data*, not *offline*). Unlike
+`/commands/next`, it never takes a feed command.
+
 ## 4. Acknowledge a command
 
 `POST /api/device/commands/:commandId/ack`
@@ -207,6 +240,12 @@ Response `200`:
 - **Late acks win.** An ack for a command the server already marked `unconfirmed` still records the real result.
 - `404`: the command doesn't exist or belongs to another device. Drop the ack.
 - `409`: the command was never delivered (`queued` or `expired`). Drop the ack.
+
+## Reference firmware
+
+`firmware/base_node/` in this project is a complete base node sketch built on this contract: it keeps the SD log as the
+upload buffer, converts the field node's Philippine-time timestamps to UTC, uploads in batches of 100, retries with
+back-off, and sends a heartbeat. It doesn't fetch feed commands yet.
 
 ## Example base-node loop
 

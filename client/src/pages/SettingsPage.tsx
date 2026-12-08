@@ -32,6 +32,7 @@ export function SettingsPage({ user }: { user: User }) {
 function DiagnosticsCard({ device }: { device: DeviceSummary }) {
   const now = useNow();
   const d = device.diagnostics;
+  const volts = (v: number | null | undefined) => (v === null || v === undefined ? '—' : `${formatValue(v, 3)} V`);
   const ago = (iso: string | null) => (iso ? `${formatDateTime(iso)} (${formatAge((now - Date.parse(iso)) / 1000)})` : 'Never');
   const rows: [string, string][] = d
     ? [
@@ -41,7 +42,9 @@ function DiagnosticsCard({ device }: { device: DeviceSummary }) {
         ['Newest reading received', ago(d.lastReadingReceivedAt)],
         ['LoRa signal (RSSI)', d.rssi === null ? '—' : `${d.rssi} dBm`],
         ['LoRa SNR', d.snr === null ? '—' : `${formatValue(d.snr, 1)} dB`],
-        ['Battery', d.batteryV === null ? '—' : `${formatValue(d.batteryV, 2)} V`],
+        ['pH probe voltage (Po)', volts(device.latestReading?.phV)],
+        ['Turbidity sensor voltage', volts(device.latestReading?.turbidityV)],
+        ...(device.sensors.includes('batteryV') ? [['Battery', volts(d.batteryV)] as [string, string]] : []),
         ['Firmware', d.firmwareVersion ?? 'Unknown'],
         ['Device ID', device.deviceId],
       ]
@@ -61,9 +64,11 @@ function DiagnosticsCard({ device }: { device: DeviceSummary }) {
   );
 }
 
-const FIELDS: { key: Exclude<keyof DeviceSettings, 'turbidityAlertBelowV'>; label: string; step: string }[] = [
+const FIELDS: { key: Exclude<keyof DeviceSettings, 'turbidityAlertAboveNtu'>; label: string; step: string }[] = [
   { key: 'tempMinC', label: 'Minimum water temperature (°C)', step: '0.1' },
   { key: 'tempMaxC', label: 'Maximum water temperature (°C)', step: '0.1' },
+  { key: 'phMin', label: 'Minimum pH', step: '0.1' },
+  { key: 'phMax', label: 'Maximum pH', step: '0.1' },
   { key: 'feedLowPct', label: 'Feed low alert below (%)', step: '1' },
   { key: 'batteryLowV', label: 'Battery low alert below (V)', step: '0.1' },
   { key: 'portionMinG', label: 'Smallest manual portion (g)', step: '1' },
@@ -79,14 +84,14 @@ function SettingsForm({ device }: { device: DeviceSummary }) {
   const [values, setValues] = useState(() =>
     Object.fromEntries(FIELDS.map((f) => [f.key, String(initial[f.key])])) as Record<string, string>,
   );
-  const [turbidityOn, setTurbidityOn] = useState(initial.turbidityAlertBelowV !== null);
-  const [turbidity, setTurbidity] = useState(String(initial.turbidityAlertBelowV ?? ''));
+  const [turbidityOn, setTurbidityOn] = useState(initial.turbidityAlertAboveNtu !== null);
+  const [turbidity, setTurbidity] = useState(String(initial.turbidityAlertAboveNtu ?? ''));
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const settings = {
-      ...(Object.fromEntries(FIELDS.map((f) => [f.key, Number(values[f.key])])) as Omit<DeviceSettings, 'turbidityAlertBelowV'>),
-      turbidityAlertBelowV: turbidityOn ? Number(turbidity) : null,
+      ...(Object.fromEntries(FIELDS.map((f) => [f.key, Number(values[f.key])])) as Omit<DeviceSettings, 'turbidityAlertAboveNtu'>),
+      turbidityAlertAboveNtu: turbidityOn ? Number(turbidity) : null,
     };
     update.mutate(settings);
   };
@@ -116,12 +121,12 @@ function SettingsForm({ device }: { device: DeviceSummary }) {
           <legend className="px-1 font-semibold">Turbidity alert</legend>
           <label className="flex min-h-11 items-center gap-3">
             <input type="checkbox" className="size-6" checked={turbidityOn} onChange={(e) => setTurbidityOn(e.target.checked)} />
-            Enable (only after the sensor is calibrated)
+            Enable (after setting TURB_CLEAR_V in the field node to your clean-water reading)
           </label>
           {turbidityOn && (
             <div className="mt-2">
-              <label htmlFor="turbidity" className="label">Alert when sensor reads below (V) — lower means murkier</label>
-              <input id="turbidity" className="input" type="number" inputMode="decimal" step="0.01" min="0" max="5" required
+              <label htmlFor="turbidity" className="label">Alert when turbidity is above (NTU) — higher means murkier</label>
+              <input id="turbidity" className="input" type="number" inputMode="numeric" step="1" min="0" max="4000" required
                 value={turbidity} onChange={(e) => setTurbidity(e.target.value)} />
             </div>
           )}

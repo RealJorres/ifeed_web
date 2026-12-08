@@ -65,7 +65,7 @@ describe('roles', () => {
     await request(app).get(`/api/devices/${DEVICE}/readings.csv`).set('Cookie', staff).expect(403);
     const csv = await request(app).get(`/api/devices/${DEVICE}/readings.csv`).set('Cookie', tech).expect(200);
     expect(csv.headers['content-type']).toMatch(/text\/csv/);
-    expect(csv.text.split('\n')[0]).toBe('ts,receivedAt,temperatureC,turbidityV,turbidityNtu,feedLevelPct,batteryV,rssi,snr');
+    expect(csv.text.split('\n')[0]).toBe('ts,receivedAt,temperatureC,turbidityV,turbidityNtu,ph,phV,feedLevelPct,batteryV,rssi,snr');
     expect(csv.text.trim().split('\n')).toHaveLength(2);
   });
 

@@ -2,9 +2,12 @@ import { once } from 'node:events';
 import type { Response } from 'express';
 import { trusted } from '../../db.ts';
 import { evaluateReading } from '../alerts/service.ts';
-import type { DeviceRecord } from '../devices/model.ts';
+import { Device, type DeviceRecord } from '../devices/model.ts';
 import { Reading, type ReadingRecord } from './model.ts';
 import type { ReadingItem } from './schemas.ts';
+
+/** Sensor fields tracked in Device.sensors, so the UI can leave out sensors a device doesn't have. */
+export const SENSOR_FIELDS = ['temperatureC', 'turbidityV', 'turbidityNtu', 'ph', 'phV', 'feedLevelPct', 'batteryV'] as const;
 
 /** Readings more than this far ahead of server time are rejected (bad RTC). */
 export const MAX_FUTURE_MS = 5 * 60 * 1000;
@@ -14,7 +17,7 @@ export async function ingestReadings(device: DeviceRecord, items: ReadingItem[],
   const latestAllowed = now.getTime() + MAX_FUTURE_MS;
   const docs = items
     .filter((item) => item.ts.getTime() <= latestAllowed)
-    .map((item) => ({ ...item, deviceId: device.deviceId, receivedAt: now, turbidityNtu: null }));
+    .map((item) => ({ ...item, deviceId: device.deviceId, receivedAt: now }));
   const rejected = items.length - docs.length;
 
   let duplicates = 0;
@@ -26,6 +29,16 @@ export async function ingestReadings(device: DeviceRecord, items: ReadingItem[],
     }
   }
   const accepted = docs.length - duplicates;
+
+  const newSensors = SENSOR_FIELDS.filter(
+    (field) => !device.sensors.includes(field) && docs.some((doc) => doc[field] !== null),
+  );
+  if (newSensors.length > 0) {
+    await Device.updateOne(
+      { deviceId: device.deviceId },
+      { $addToSet: { sensors: { $each: newSensors } } },
+    );
+  }
 
   if (accepted > 0) {
     // Late batches are normal, so judge alerts on the newest reading we hold, not the newest in this batch.
@@ -60,7 +73,8 @@ export async function downsampleReadings(deviceId: string, from: Date, to: Date)
   const points = await Reading.aggregate<{
     ts: Date;
     temperatureC: number | null;
-    turbidityV: number | null;
+    ph: number | null;
+    turbidityNtu: number | null;
     feedLevelPct: number | null;
     batteryV: number | null;
   }>([
@@ -69,14 +83,15 @@ export async function downsampleReadings(deviceId: string, from: Date, to: Date)
       $group: {
         _id: { $dateTrunc: { date: '$ts', unit: 'minute', binSize: bucketMin, timezone: 'UTC' } },
         temperatureC: { $avg: '$temperatureC' },
-        turbidityV: { $avg: '$turbidityV' },
+        ph: { $avg: '$ph' },
+        turbidityNtu: { $avg: '$turbidityNtu' },
         feedLevelPct: { $avg: '$feedLevelPct' },
         batteryV: { $avg: '$batteryV' },
       },
     },
     { $sort: { _id: 1 } },
     { $limit: MAX_POINTS + 1 },
-    { $project: { _id: 0, ts: '$_id', temperatureC: 1, turbidityV: 1, feedLevelPct: 1, batteryV: 1 } },
+    { $project: { _id: 0, ts: '$_id', temperatureC: 1, ph: 1, turbidityNtu: 1, feedLevelPct: 1, batteryV: 1 } },
   ]);
   return { bucketMin, points };
 }
@@ -87,6 +102,8 @@ const CSV_COLUMNS = [
   'temperatureC',
   'turbidityV',
   'turbidityNtu',
+  'ph',
+  'phV',
   'feedLevelPct',
   'batteryV',
   'rssi',

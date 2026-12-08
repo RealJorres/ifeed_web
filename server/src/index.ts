@@ -3,9 +3,11 @@ import { logger } from './config/logger.ts';
 import { createApp } from './app.ts';
 import { connectDb, disconnectDb } from './db.ts';
 import { startSweeper } from './jobs/sweeper.ts';
+import { backfillDeviceDefaults } from './modules/devices/service.ts';
 
 try {
   await connectDb(env.MONGODB_URI);
+  await backfillDeviceDefaults();
 } catch (err) {
   logger.fatal({ err }, 'could not connect to MongoDB; check MONGODB_URI and Atlas network access');
   process.exit(1);

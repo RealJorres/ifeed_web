@@ -6,6 +6,8 @@ import { formatDateTime } from '../lib/format.ts';
 const TYPE_LABELS: Record<Alert['type'], string> = {
   temp_high: 'Water too warm',
   temp_low: 'Water too cold',
+  ph_low: 'pH too low (acidic)',
+  ph_high: 'pH too high (alkaline)',
   turbidity: 'Murky water',
   feed_low: 'Feed running low',
   battery_low: 'Battery low',

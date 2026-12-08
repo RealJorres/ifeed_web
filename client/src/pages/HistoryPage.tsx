@@ -2,7 +2,7 @@ import { Download } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { readingsCsvUrl, useFeedEvents, useReadings } from '../api/hooks.ts';
-import type { ReadingPoint, User } from '../api/types.ts';
+import type { ChartField, ReadingPoint, User } from '../api/types.ts';
 import { FeedEventTable } from '../components/FeedEventTable.tsx';
 import { PageMessage } from '../components/PageMessage.tsx';
 import { useCurrentDevice } from '../lib/device.tsx';
@@ -103,12 +103,18 @@ export default function HistoryPage({ user }: { user: User }) {
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <Chart title="Water temperature (°C)" data={data} field="temperatureC" tick={tick} range={range}
             refs={[{ y: s.tempMaxC, label: `Max ${s.tempMaxC}` }, { y: s.tempMinC, label: `Min ${s.tempMinC}`, below: true }]} />
-          <Chart title="Turbidity (V, lower = murkier)" data={data} field="turbidityV" tick={tick} range={range}
-            refs={s.turbidityAlertBelowV === null ? [] : [{ y: s.turbidityAlertBelowV, label: `Alert ${s.turbidityAlertBelowV}`, below: true }]} />
-          <Chart title="Feed level (%)" data={data} field="feedLevelPct" tick={tick} range={range}
-            refs={[{ y: s.feedLowPct, label: `Low ${s.feedLowPct}%`, below: true }]} />
-          <Chart title="Battery (V)" data={data} field="batteryV" tick={tick} range={range}
-            refs={[{ y: s.batteryLowV, label: `Low ${s.batteryLowV}`, below: true }]} />
+          <Chart title="pH" data={data} field="ph" tick={tick} range={range}
+            refs={[{ y: s.phMax, label: `Max ${s.phMax}` }, { y: s.phMin, label: `Min ${s.phMin}`, below: true }]} />
+          <Chart title="Turbidity (NTU, higher = murkier)" data={data} field="turbidityNtu" tick={tick} range={range}
+            refs={s.turbidityAlertAboveNtu === null ? [] : [{ y: s.turbidityAlertAboveNtu, label: `Alert ${s.turbidityAlertAboveNtu}` }]} />
+          {device.sensors.includes('feedLevelPct') && (
+            <Chart title="Feed level (%)" data={data} field="feedLevelPct" tick={tick} range={range}
+              refs={[{ y: s.feedLowPct, label: `Low ${s.feedLowPct}%`, below: true }]} />
+          )}
+          {device.sensors.includes('batteryV') && (
+            <Chart title="Battery (V)" data={data} field="batteryV" tick={tick} range={range}
+              refs={[{ y: s.batteryLowV, label: `Low ${s.batteryLowV}`, below: true }]} />
+          )}
         </div>
       )}
 
@@ -120,7 +126,6 @@ export default function HistoryPage({ user }: { user: User }) {
   );
 }
 
-type Field = 'temperatureC' | 'turbidityV' | 'feedLevelPct' | 'batteryV';
 type Row = Omit<ReadingPoint, 'ts'> & { t: number };
 
 /** Inserts empty rows where data is missing so offline periods show as gaps, not straight lines. */
@@ -130,7 +135,7 @@ function withGaps(points: ReadingPoint[], bucketMs: number): Row[] {
     const t = Date.parse(p.ts);
     const prev = rows[rows.length - 1];
     if (prev && t - prev.t > 2 * bucketMs) {
-      rows.push({ t: prev.t + bucketMs, temperatureC: null, turbidityV: null, feedLevelPct: null, batteryV: null });
+      rows.push({ t: prev.t + bucketMs, temperatureC: null, ph: null, turbidityNtu: null, feedLevelPct: null, batteryV: null });
     }
     rows.push({ ...p, t });
   }
@@ -140,7 +145,7 @@ function withGaps(points: ReadingPoint[], bucketMs: number): Row[] {
 interface ChartProps {
   title: string;
   data: Row[];
-  field: Field;
+  field: ChartField;
   tick: (t: number) => string;
   range: { from: Date; to: Date };
   /** `below`: a lower limit, labelled above its line so the label stays clear of the x-axis. */

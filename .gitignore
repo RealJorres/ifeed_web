@@ -2,3 +2,5 @@ node_modules/
 dist/
 .env
 *.log
+# Base node Wi-Fi password and device key
+firmware/**/secrets.h

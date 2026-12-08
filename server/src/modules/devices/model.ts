@@ -3,8 +3,10 @@ import mongoose, { Schema, type Types } from 'mongoose';
 export interface DeviceSettings {
   tempMinC: number;
   tempMaxC: number;
-  /** null = turbidity alerts disabled until the sensor is calibrated. Lower volts = murkier. */
-  turbidityAlertBelowV: number | null;
+  phMin: number;
+  phMax: number;
+  /** null = turbidity alerts off (e.g. until the sensor's clean-water voltage is calibrated). Higher NTU = murkier. */
+  turbidityAlertAboveNtu: number | null;
   feedLowPct: number;
   batteryLowV: number;
   portionMinG: number;
@@ -17,7 +19,9 @@ export interface DeviceSettings {
 export const DEFAULT_SETTINGS: DeviceSettings = {
   tempMinC: 24,
   tempMaxC: 32,
-  turbidityAlertBelowV: null,
+  phMin: 6.5,
+  phMax: 8.5,
+  turbidityAlertAboveNtu: null,
   feedLowPct: 20,
   batteryLowV: 12.0,
   portionMinG: 10,
@@ -31,7 +35,9 @@ const settingsSchema = new Schema(
   {
     tempMinC: { type: Number, default: DEFAULT_SETTINGS.tempMinC },
     tempMaxC: { type: Number, default: DEFAULT_SETTINGS.tempMaxC },
-    turbidityAlertBelowV: { type: Number, default: null },
+    phMin: { type: Number, default: DEFAULT_SETTINGS.phMin },
+    phMax: { type: Number, default: DEFAULT_SETTINGS.phMax },
+    turbidityAlertAboveNtu: { type: Number, default: null },
     feedLowPct: { type: Number, default: DEFAULT_SETTINGS.feedLowPct },
     batteryLowV: { type: Number, default: DEFAULT_SETTINGS.batteryLowV },
     portionMinG: { type: Number, default: DEFAULT_SETTINGS.portionMinG },
@@ -50,6 +56,8 @@ export interface DeviceRecord {
   location: string;
   lastSeenAt: Date | null;
   firmwareVersion: string | null;
+  /** Sensor fields this device has ever sent a value for (see SENSOR_FIELDS). Unfitted sensors stay out of the UI. */
+  sensors: string[];
   settings: DeviceSettings;
   createdAt: Date;
 }
@@ -63,6 +71,7 @@ const deviceSchema = new Schema(
     apiKeyHash: { type: String, required: true, unique: true, select: false },
     lastSeenAt: { type: Date, default: null },
     firmwareVersion: { type: String, default: null },
+    sensors: { type: [String], default: [] },
     settings: { type: settingsSchema, default: () => ({}) },
   },
   { timestamps: true },

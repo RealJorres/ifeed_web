@@ -1,5 +1,7 @@
 /**
  * Impersonates the base node so the app can be tested before the hardware is ready.
+ * Sends what the real iFEED field node measures: water temperature, turbidity (volts + NTU) and pH
+ * (+ probe voltage), with the LoRa RSSI/SNR the base node sees. No feed-level or battery sensor.
  *
  *   npm run simulate              realistic: offline gaps, jams, lost acks
  *   npm run simulate -- --steady  always online, every command succeeds
@@ -24,8 +26,9 @@ interface Reading {
   ts: number;
   temperatureC: number;
   turbidityV: number;
-  feedLevelPct: number;
-  batteryV: number;
+  turbidityNtu: number;
+  ph: number;
+  phV: number;
   rssi: number;
   snr: number;
 }
@@ -44,7 +47,6 @@ interface Command {
 }
 
 const state = {
-  feedLevelPct: 82,
   readings: [] as Reading[],
   events: [{ ts: unixNow(), type: 'boot', firmwareVersion: 'sim-1.0.0' }] as DeviceEvent[],
   pendingAcks: [] as { commandId: string; body: object }[],
@@ -78,25 +80,24 @@ function makeReading(): Reading {
     log('🌡  heat excursion for 3 min');
   }
   const heat = Date.now() < state.heatUntil ? 4.5 : 0;
+  // Same formulas as the field node firmware (DFRobot NTU curve; pH line through two buffer points).
+  const turbidityV = round(4.17 + rand(-0.02, 0.02), 3);
+  const ph = 7.2 + 0.25 * daily + rand(-0.03, 0.03); // photosynthesis lifts pH in the afternoon
+  const phV = 2.525 + ((ph - 6.86) * (3.04 - 2.525)) / (4.0 - 6.86);
   return {
     ts: unixNow(),
     temperatureC: round(28 + 1.8 * daily + heat + rand(-0.15, 0.15), 2),
-    turbidityV: round(3.7 + rand(-0.15, 0.15), 3),
-    feedLevelPct: round(state.feedLevelPct, 1),
-    batteryV: round(12.5 + 0.5 * daily + rand(-0.03, 0.03), 2),
+    turbidityV,
+    turbidityNtu: turbidityV >= 4.2 ? 0 : Math.round(-1120.4 * turbidityV ** 2 + 5742.3 * turbidityV - 4352.9),
+    ph: round(ph, 2),
+    phV: round(phV, 3),
     rssi: Math.round(rand(-108, -92)),
     snr: round(rand(2, 9), 1),
   };
 }
 
 function dispense(portionG: number): number {
-  const dispensed = Math.round(portionG * rand(0.96, 1.02));
-  state.feedLevelPct = Math.max(0, state.feedLevelPct - dispensed / 60); // ~6 kg hopper
-  if (state.feedLevelPct < 12) {
-    log('🧺 farmer refilled the hopper');
-    state.feedLevelPct = 95;
-  }
-  return dispensed;
+  return Math.round(portionG * rand(0.96, 1.02));
 }
 
 /** Uploads everything buffered while offline, oldest first, in batches. */

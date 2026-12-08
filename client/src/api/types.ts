@@ -14,7 +14,10 @@ export interface User {
 export interface DeviceSettings {
   tempMinC: number;
   tempMaxC: number;
-  turbidityAlertBelowV: number | null;
+  phMin: number;
+  phMax: number;
+  /** null = turbidity alerts off. Higher NTU = murkier. */
+  turbidityAlertAboveNtu: number | null;
   feedLowPct: number;
   batteryLowV: number;
   portionMinG: number;
@@ -29,6 +32,8 @@ export interface LatestReading {
   temperatureC: number | null;
   turbidityV: number | null;
   turbidityNtu: number | null;
+  ph: number | null;
+  phV: number | null;
   feedLevelPct: number | null;
   batteryV: number | null;
 }
@@ -60,6 +65,8 @@ export interface DeviceSummary {
   dataAgeSec: number | null;
   latestReading: LatestReading | null;
   openAlertCount: number;
+  /** Sensor fields this device has ever reported. Feed level and battery are hidden until they appear here. */
+  sensors: string[];
   settings: DeviceSettings;
   feed: FeedAvailability;
   /** The portions a user can request right now, from the server. */
@@ -70,10 +77,14 @@ export interface DeviceSummary {
 export interface ReadingPoint {
   ts: string;
   temperatureC: number | null;
-  turbidityV: number | null;
+  ph: number | null;
+  turbidityNtu: number | null;
   feedLevelPct: number | null;
   batteryV: number | null;
 }
+
+/** The averaged values a chart or sparkline can plot. */
+export type ChartField = Exclude<keyof ReadingPoint, 'ts'>;
 
 export type CommandStatus = 'queued' | 'delivered' | 'executed' | 'failed' | 'expired' | 'unconfirmed';
 
@@ -104,7 +115,7 @@ export type AlertStatus = 'open' | 'acknowledged' | 'resolved';
 export interface Alert {
   _id: string;
   deviceId: string;
-  type: 'temp_high' | 'temp_low' | 'turbidity' | 'feed_low' | 'battery_low' | 'feed_jam' | 'device_offline';
+  type: 'temp_high' | 'temp_low' | 'ph_low' | 'ph_high' | 'turbidity' | 'feed_low' | 'battery_low' | 'feed_jam' | 'device_offline';
   severity: 'warning' | 'critical';
   value: number | null;
   message: string;
