@@ -20,6 +20,7 @@
     "test": "npm test -w server",
     "typecheck": "npm run typecheck -w server -w client -w tools",
     "seed": "npm run seed -w tools",
-    "simulate": "npm run simulate -w tools"
+    "simulate": "npm run simulate -w tools --",
+    "synthetic": "npm run synthetic -w tools --"
   }
 }

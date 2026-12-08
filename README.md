@@ -59,6 +59,11 @@ The Vite dev server proxies `/api` to the API on port 3000. `npm run dev:server`
 
 `npm run simulate -- --steady` disables random outages, jams, and lost acks.
 
+To fill charts for a demo, `npm run synthetic -- --from 2026-12-07 --to 2026-12-08` writes one reading a minute
+(temperature, pH, turbidity, with a rain shower and a short LoRa dropout) plus three scheduled feedings a day, for those
+Philippine days up to now. It writes straight to `MONGODB_URI`, so check which database that is first. Every record is
+tagged `synthetic`, and `npm run synthetic -- --delete` removes exactly those, never real device data.
+
 ### Demo login on the sign-in page
 
 For a demo, set `DEMO_EMAIL` and `DEMO_PASSWORD` in `.env` (usually the seeded admin) and restart the server.

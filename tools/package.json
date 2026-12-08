@@ -6,6 +6,7 @@
   "scripts": {
     "seed": "node --env-file-if-exists=../.env seed.ts",
     "simulate": "node --env-file-if-exists=../.env simulate-device.ts",
+    "synthetic": "node --env-file-if-exists=../.env synthetic-data.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
