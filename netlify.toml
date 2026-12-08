@@ -9,6 +9,9 @@
 [build.environment]
   # The test-only MongoDB binary isn't needed to build the client.
   MONGOMS_DISABLE_POSTINSTALL = "1"
+  # The build needs devDependencies (tsc, vite). Netlify skips them when NODE_ENV=production is set,
+  # so always include them. NODE_ENV doesn't belong on Netlify anyway: it's a Render (server) setting.
+  NPM_FLAGS = "--include=dev"
 
 # 1. API → Render. CHANGE the host if your Render service URL is different.
 #    `signed` names a Netlify environment variable; its value must equal PROXY_SIGNATURE_SECRET on Render.

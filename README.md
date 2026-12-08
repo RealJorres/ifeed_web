@@ -151,6 +151,8 @@ In Atlas **Network Access**, allow Render's outbound IPs (or `0.0.0.0/0` with a 
 - Build settings come from `netlify.toml`. Node 26 comes from `.nvmrc`.
 - If Render gave your service a different URL, change the `to =` host in `netlify.toml` first.
 - **Site configuration → Environment variables:** add `API_SIGNATURE_TOKEN` = the same secret. Then redeploy.
+  That's the only variable Netlify needs. Don't copy the Render ones (`MONGODB_URI`, `JWT_SECRET`, `NODE_ENV`, …) here:
+  Netlify only builds and serves the client, and `NODE_ENV=production` would skip the build tools (`netlify.toml` guards against that).
 
 **3. Finish:**
 
