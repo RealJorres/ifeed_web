@@ -16,7 +16,6 @@ const SelectionContext = createContext<{ selectedId: string | null; select: (id:
   select: () => {},
 });
 
-/** Remembers which device this browser is looking at (only matters once there is more than one). */
 export function DeviceSelectionProvider({ children }: { children: ReactNode }) {
   const [selectedId, setSelectedId] = useState(readStored);
   const select = (id: string) => {
@@ -24,7 +23,6 @@ export function DeviceSelectionProvider({ children }: { children: ReactNode }) {
     try {
       localStorage.setItem(STORAGE_KEY, id);
     } catch {
-      // Storage unavailable (private mode); selection still works for this visit.
     }
   };
   return <SelectionContext value={{ selectedId, select }}>{children}</SelectionContext>;
@@ -35,7 +33,6 @@ export function useCurrentDevice() {
   const { selectedId, select } = useContext(SelectionContext);
   const devices = query.data?.devices ?? [];
   const device = devices.find((d) => d.deviceId === selectedId) ?? devices[0];
-  // Server clock minus browser clock, so data age is right even if the phone's clock is off.
   const clockOffsetMs = query.data ? Date.parse(query.data.serverTime) - query.dataUpdatedAt : 0;
   return { query, devices, device, select, clockOffsetMs };
 }

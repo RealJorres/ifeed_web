@@ -24,7 +24,6 @@ export async function createUser(input: CreateUserBody) {
   }
 }
 
-/** Users are deactivated, never deleted, so history keeps its references. */
 export async function updateUser(actingUserId: string, id: string, input: UpdateUserBody) {
   if (id === actingUserId && (input.active === false || (input.role && input.role !== 'admin'))) {
     throw new HttpError(409, 'You cannot deactivate or demote your own account.');

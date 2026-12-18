@@ -25,7 +25,6 @@ export interface UserRecord {
 
 export const User = mongoose.model('User', userSchema);
 
-/** The only shape of a user that ever leaves the server. */
 export function toPublicUser(user: UserRecord) {
   return {
     id: String(user._id),

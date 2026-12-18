@@ -1,6 +1,5 @@
 import type { ChartField, ReadingPoint } from '../api/types.ts';
 
-/** A tiny 24 h trend line. Plain SVG keeps the dashboard light on slow connections. */
 export function Sparkline({ points, field, label }: { points: ReadingPoint[]; field: ChartField; label: string }) {
   const values = points.flatMap((p) => (p[field] === null ? [] : [{ t: Date.parse(p.ts), v: p[field] as number }]));
   if (values.length < 2) {

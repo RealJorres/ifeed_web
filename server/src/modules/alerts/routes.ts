@@ -11,7 +11,6 @@ alertRoutes.get('/alerts', validate({ query: listAlertsQuery }), async (req, res
   res.json({ alerts: await listAlerts(status, deviceId) });
 });
 
-// Every role may acknowledge.
 alertRoutes.patch('/alerts/:id/acknowledge', validate({ params: alertIdParams }), async (req, res) => {
   const { id } = req.params as AlertIdParams;
   res.json({ alert: await acknowledgeAlert(id, currentUser(req).id) });

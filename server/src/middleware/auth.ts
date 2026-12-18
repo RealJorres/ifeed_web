@@ -4,11 +4,6 @@ import type { AuthUser } from '../types/express.d.ts';
 import { SESSION_COOKIE, verifySessionToken } from '../modules/auth/service.ts';
 import { User, type UserRecord } from '../modules/users/model.ts';
 
-/**
- * User authentication: session cookie only. A device key (X-Device-Key) is
- * never consulted here, so device credentials cannot reach user routes.
- * The user is re-read on every request so deactivation and role changes apply at once.
- */
 export const requireAuth: RequestHandler = async (req, _res, next) => {
   const token: unknown = req.cookies?.[SESSION_COOKIE];
   const userId = typeof token === 'string' ? verifySessionToken(token) : null;

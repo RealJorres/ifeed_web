@@ -37,7 +37,6 @@ deviceRoutes.post(
     const { deviceId } = req.params as DeviceParams;
     const apiKey = await rotateDeviceKey(deviceId);
     req.log.warn({ deviceId }, 'device key rotated');
-    // The only time the key is ever returned. It is not stored anywhere.
     res.set('Cache-Control', 'no-store').json({ deviceId, apiKey });
   },
 );

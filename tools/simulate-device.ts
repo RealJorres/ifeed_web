@@ -1,13 +1,3 @@
-/**
- * Impersonates the base node so the app can be tested before the hardware is ready.
- * Sends what the real iFEED field node measures: water temperature, turbidity (volts + NTU) and pH
- * (+ probe voltage), with the LoRa RSSI/SNR the base node sees. No feed-level or battery sensor.
- *
- *   npm run simulate              realistic: offline gaps, jams, lost acks
- *   npm run simulate -- --steady  always online, every command succeeds
- *
- * Reads SIM_BASE_URL and SIM_DEVICE_KEY from ../.env.
- */
 const BASE_URL = (process.env.SIM_BASE_URL ?? 'http://localhost:3000').replace(/\/$/, '');
 const KEY = process.env.SIM_DEVICE_KEY;
 const STEADY = process.argv.includes('--steady');
@@ -73,16 +63,15 @@ async function api(method: string, path: string, body?: object): Promise<Respons
 }
 
 function makeReading(): Reading {
-  const hour = (Date.now() / 3_600_000 + 8) % 24; // Manila hour of day
-  const daily = Math.sin(((hour - 9) / 24) * 2 * Math.PI); // warmest mid-afternoon
+  const hour = (Date.now() / 3_600_000 + 8) % 24;
+  const daily = Math.sin(((hour - 9) / 24) * 2 * Math.PI);
   if (!STEADY && Date.now() > state.heatUntil && Math.random() < 0.004) {
     state.heatUntil = Date.now() + 3 * 60_000;
     log('🌡  heat excursion for 3 min');
   }
   const heat = Date.now() < state.heatUntil ? 4.5 : 0;
-  // Same formulas as the field node firmware (DFRobot NTU curve; pH line through two buffer points).
   const turbidityV = round(4.17 + rand(-0.02, 0.02), 3);
-  const ph = 7.2 + 0.25 * daily + rand(-0.03, 0.03); // photosynthesis lifts pH in the afternoon
+  const ph = 7.2 + 0.25 * daily + rand(-0.03, 0.03);
   const phV = 2.525 + ((ph - 6.86) * (3.04 - 2.525)) / (4.0 - 6.86);
   return {
     ts: unixNow(),
@@ -100,7 +89,6 @@ function dispense(portionG: number): number {
   return Math.round(portionG * rand(0.96, 1.02));
 }
 
-/** Uploads everything buffered while offline, oldest first, in batches. */
 async function flush(): Promise<void> {
   while (state.events.length) {
     const batch = state.events.slice(0, BATCH_SIZE);
@@ -161,7 +149,6 @@ async function execute(command: Command): Promise<void> {
   }
   let body: object;
   if (unixNow() > command.expiresAt) {
-    // Firmware rule: never dispense after expiresAt.
     body = { status: 'failed', dispensedG: 0, error: 'Command arrived after it expired; nothing was dispensed.' };
   } else if (roll < 0.2) {
     const dispensedG = dispense(command.portionG * rand(0, 0.3));

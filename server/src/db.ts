@@ -1,7 +1,5 @@
 import mongoose from 'mongoose';
 
-// Wrap any `$`-prefixed object coming from user input in `$eq`. Our own
-// operator objects must be marked with `mongoose.trusted()`.
 mongoose.set('sanitizeFilter', true);
 mongoose.set('strictQuery', true);
 

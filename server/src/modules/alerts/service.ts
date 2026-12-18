@@ -4,7 +4,6 @@ import type { DeviceSettings } from '../devices/model.ts';
 import type { ReadingRecord } from '../readings/model.ts';
 import { ACTIVE_ALERT_STATUSES, Alert, type AlertSeverity, type AlertStatus, type AlertType } from './model.ts';
 
-/** Opens an alert unless one of this type is already open or acknowledged for the device. */
 export async function openAlert(
   deviceId: string,
   type: AlertType,
@@ -20,7 +19,6 @@ export async function openAlert(
       { upsert: true },
     );
   } catch (err) {
-    // A concurrent request opened the same alert first; the unique index kept it to one.
     if (!isDuplicateKeyError(err)) throw err;
   }
 }
@@ -36,17 +34,12 @@ interface Check {
   type: AlertType;
   severity: AlertSeverity;
   value: number | null;
-  /** breached: open; cleared: resolve; hold: leave as is (value missing, or inside the margin band). */
   state: CheckState;
   message: string;
 }
 
 type CheckState = 'breached' | 'cleared' | 'hold';
 
-/**
- * How far a value must move back past its limit before an open alert resolves, so a
- * reading hovering at the limit (e.g. battery at 12.0 V overnight) doesn't flap open/resolved.
- */
 export const RESOLVE_MARGIN = { tempC: 0.5, ph: 0.2, turbidityNtu: 10, feedPct: 5, batteryV: 0.2 } as const;
 
 function aboveLimit(v: number | null, limit: number, margin: number): CheckState {
@@ -59,7 +52,6 @@ function belowLimit(v: number | null, limit: number, margin: number): CheckState
   return v < limit ? 'breached' : v >= limit + margin ? 'cleared' : 'hold';
 }
 
-/** Threshold checks for one reading. Shared rules: README "Alert rules". */
 export function readingChecks(r: ReadingRecord, s: DeviceSettings): Check[] {
   const t = r.temperatureC;
   const ph = r.ph;
@@ -99,7 +91,6 @@ export function readingChecks(r: ReadingRecord, s: DeviceSettings): Check[] {
       type: 'turbidity',
       severity: 'warning',
       value: turb,
-      // Off (and any open alert resolved) while no limit is set.
       state:
         s.turbidityAlertAboveNtu === null
           ? 'cleared'
@@ -150,5 +141,5 @@ export async function acknowledgeAlert(id: string, userId: string) {
   const existing = await Alert.findById(id).lean();
   if (!existing) throw new HttpError(404, 'Alert not found.');
   if (existing.status === 'resolved') throw new HttpError(409, 'This alert is already resolved.');
-  return existing; // Already acknowledged: nothing to change.
+  return existing;
 }

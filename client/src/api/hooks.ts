@@ -12,10 +12,7 @@ import type {
   User,
 } from './types.ts';
 
-/** Dashboard data: every 15 s and on focus. TanStack Query pauses intervals while the tab is hidden. */
 const LIVE = { refetchInterval: 15_000, refetchOnWindowFocus: true } as const;
-
-// ---- Auth ----
 
 export function useMe() {
   return useQuery({
@@ -32,7 +29,6 @@ export function useMe() {
   });
 }
 
-/** Demo sign-in to show on the login page; null unless the server has DEMO_EMAIL/DEMO_PASSWORD set. */
 export function useDemoLogin() {
   return useQuery({
     queryKey: ['demo-login'],
@@ -62,8 +58,6 @@ export function useLogout() {
   });
 }
 
-// ---- Devices & readings ----
-
 export function useDevices() {
   return useQuery({
     queryKey: ['devices'],
@@ -76,7 +70,6 @@ function rangeParams(from: Date, to: Date) {
   return new URLSearchParams({ from: from.toISOString(), to: to.toISOString() }).toString();
 }
 
-/** Last 24 h for the dashboard sparklines; the window moves forward on every refetch. */
 export function useRecentReadings(deviceId: string | undefined) {
   return useQuery({
     queryKey: ['readings', deviceId, 'last24h'],
@@ -120,8 +113,6 @@ export function useFeedEvents(deviceId: string | undefined, from: Date, to: Date
   });
 }
 
-// ---- Feeding ----
-
 export function useCreateFeedCommand(deviceId: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -136,7 +127,6 @@ export function useCreateFeedCommand(deviceId: string) {
 
 export const isCommandActive = (c: FeedCommand | undefined) => c?.status === 'queued' || c?.status === 'delivered';
 
-/** Polls every 2 s while the command can still change. */
 export function useFeedCommand(commandId: string | null) {
   return useQuery({
     queryKey: ['feed-command', commandId],
@@ -145,8 +135,6 @@ export function useFeedCommand(commandId: string | null) {
     refetchInterval: (query) => (isCommandActive(query.state.data) ? 2_000 : false),
   });
 }
-
-// ---- Alerts ----
 
 export function useAlerts(status: AlertStatus) {
   return useQuery({
@@ -166,8 +154,6 @@ export function useAcknowledgeAlert() {
     },
   });
 }
-
-// ---- Admin ----
 
 export function useUpdateSettings(deviceId: string) {
   const qc = useQueryClient();

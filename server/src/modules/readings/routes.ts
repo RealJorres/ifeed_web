@@ -7,7 +7,6 @@ import { getDevice } from '../devices/service.ts';
 import { rangeQuery, readingsBody, type RangeQuery, type ReadingsBody } from './schemas.ts';
 import { downsampleReadings, ingestReadings, streamReadingsCsv } from './service.ts';
 
-/** Mounted under /api/device (base node, X-Device-Key). */
 export const readingDeviceRoutes = Router();
 
 readingDeviceRoutes.post('/readings', validate({ body: readingsBody }), async (req, res) => {
@@ -17,7 +16,6 @@ readingDeviceRoutes.post('/readings', validate({ body: readingsBody }), async (r
   res.json(result);
 });
 
-/** Mounted under /api (users, session cookie). */
 export const readingUserRoutes = Router();
 
 readingUserRoutes.get(

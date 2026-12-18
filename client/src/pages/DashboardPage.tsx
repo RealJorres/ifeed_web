@@ -7,7 +7,7 @@ import { DataAgeBanner } from '../components/DataAgeBanner.tsx';
 import { FeedEventTable } from '../components/FeedEventTable.tsx';
 import { FeedPanel } from '../components/FeedPanel.tsx';
 import { MetricCard } from '../components/MetricCard.tsx';
-import { PageMessage } from '../components/PageMessage.tsx';
+import { ErrorMessage, PageMessage } from '../components/PageMessage.tsx';
 import { useCurrentDevice } from '../lib/device.tsx';
 import { formatDateTime, formatValue } from '../lib/format.ts';
 import { batteryLevel, feedLevelLevel, freshness, phLevel, temperatureLevel, turbidityLevel } from '../lib/status.ts';
@@ -22,7 +22,8 @@ export function DashboardPage({ user }: { user: User }) {
 
   if (query.isPending) return <PageMessage>Loading…</PageMessage>;
   if (!device) {
-    return <PageMessage>{query.error ? query.error.message : 'No devices yet. An admin can add one with the seed tool.'}</PageMessage>;
+    if (query.error) return <ErrorMessage error={query.error} onRetry={() => void query.refetch()} />;
+    return <PageMessage>No devices yet. An admin can add one with the seed tool.</PageMessage>;
   }
 
   const serverNow = now + clockOffsetMs;
@@ -32,7 +33,6 @@ export function DashboardPage({ user }: { user: User }) {
   const points = readings.data?.points ?? [];
   const asOf = r ? formatDateTime(r.ts) : null;
   const canFeed = user.role === 'admin' || user.role === 'staff';
-  // Only shown once the device has reported these sensors (the current field node has neither).
   const hasFeedLevel = device.sensors.includes('feedLevelPct');
   const hasBattery = device.sensors.includes('batteryV');
   const deviceAlerts = (alerts.data?.alerts ?? []).filter((a) => a.deviceId === device.deviceId);

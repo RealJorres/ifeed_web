@@ -5,10 +5,6 @@ import { Device, type DeviceRecord } from '../modules/devices/model.ts';
 import { hashDeviceKey } from '../modules/devices/service.ts';
 import { resolveAlert } from '../modules/alerts/service.ts';
 
-/**
- * Device authentication: X-Device-Key header only. Session cookies are never
- * consulted here, so a logged-in browser cannot call device routes.
- */
 export const deviceAuth: RequestHandler = async (req, _res, next) => {
   const key = req.get('x-device-key');
   if (!key || key.length > 128) throw new HttpError(401, 'Invalid device key');
@@ -21,7 +17,6 @@ export const deviceAuth: RequestHandler = async (req, _res, next) => {
 
   const now = new Date();
   await Device.updateOne({ _id: device._id }, { $set: { lastSeenAt: now } });
-  // The base node is reachable again.
   await resolveAlert(device.deviceId, 'device_offline', now);
 
   const { apiKeyHash: _omit, ...rest } = device;

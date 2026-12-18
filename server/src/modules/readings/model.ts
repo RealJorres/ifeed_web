@@ -5,14 +5,11 @@ const RETENTION_DAYS = 365;
 const readingSchema = new Schema(
   {
     deviceId: { type: String, required: true },
-    // Device (RTC, UTC) time of the measurement. Uploads can arrive much later.
     ts: { type: Date, required: true },
     receivedAt: { type: Date, required: true, default: Date.now },
     temperatureC: { type: Number, default: null },
-    // Turbidity sensor output (volts) and the field node's NTU estimate from it (higher NTU = murkier).
     turbidityV: { type: Number, default: null },
     turbidityNtu: { type: Number, default: null },
-    // pH, and the pH board's Po voltage (kept for calibration checks).
     ph: { type: Number, default: null },
     phV: { type: Number, default: null },
     feedLevelPct: { type: Number, default: null },

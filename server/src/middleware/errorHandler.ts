@@ -23,7 +23,6 @@ export const errorHandler: ErrorRequestHandler = (err: unknown, req, res, _next)
     res.status(400).json({ error: 'Invalid request' });
     return;
   }
-  // body-parser errors (malformed JSON, payload too large) carry a safe status.
   if (isClientError(err)) {
     res.status(err.status).json({ error: err.status === 413 ? 'Request too large' : 'Malformed request body' });
     return;

@@ -14,7 +14,6 @@ import {
 } from './model.ts';
 import type { AckBody, EventItem } from './schemas.ts';
 
-/** How long after expiresAt a delivered command may go without an ack before it is "unconfirmed". */
 export const ACK_GRACE_MS = 60_000;
 
 export type FeedBlockCode = 'portion' | 'offline' | 'pending' | 'cooldown';
@@ -33,13 +32,11 @@ export function toPublicCommand(c: FeedCommandRecord) {
   };
 }
 
-/** Most recent manual feeding that did (or may have) dispensed feed. */
 async function lastManualFeedAt(deviceId: string): Promise<Date | null> {
   const [event, unconfirmed] = await Promise.all([
     FeedEvent.findOne({ deviceId, source: trusted({ $in: MANUAL_SOURCES }) })
       .sort({ ts: -1 })
       .lean<{ ts: Date }>(),
-    // An unconfirmed command may have fed, so it counts toward the cooldown.
     FeedCommand.findOne({ deviceId, status: 'unconfirmed' }).sort({ createdAt: -1 }).lean<FeedCommandRecord>(),
   ]);
   const times = [event?.ts, unconfirmed?.deliveredAt ?? unconfirmed?.createdAt].filter((d): d is Date => !!d);
@@ -54,9 +51,7 @@ export interface FeedAvailability {
   cooldownEndsAt: Date | null;
 }
 
-/** Whether a manual feed may be requested now, and if not, why (checked in the documented order). */
 export async function feedAvailability(device: DeviceRecord, now = new Date()): Promise<FeedAvailability> {
-  // Don't wait up to a minute for the sweeper to release an expired command.
   await expireCommands(now);
   const pending = await FeedCommand.findOne({
     deviceId: device.deviceId,
@@ -95,7 +90,6 @@ export async function feedAvailability(device: DeviceRecord, now = new Date()): 
   return { available: true, code: null, reason: null, pendingCommandId: null, cooldownEndsAt: null };
 }
 
-/** The only portions a user can request. The device's min/max settings can narrow this list. */
 const PORTION_PRESETS_G = [500, 1000, 2000, 3000];
 
 export function availablePortions({ portionMinG, portionMaxG }: DeviceSettings): number[] {
@@ -126,7 +120,6 @@ export async function createFeedCommand(device: DeviceRecord, portionG: number, 
     });
     return toPublicCommand(command.toObject<FeedCommandRecord>());
   } catch (err) {
-    // Two people pressed Feed at the same moment; the unique index let only one through.
     if (isDuplicateKeyError(err)) {
       throw new HttpError(409, 'Another feeding is still in progress. Wait for it to finish before feeding again.', 'pending');
     }
@@ -135,14 +128,12 @@ export async function createFeedCommand(device: DeviceRecord, portionG: number, 
 }
 
 export async function getCommand(commandId: string) {
-  // The UI polls this; report expiry as soon as it happens rather than at the next sweep.
   await expireCommands(new Date());
   const command = await FeedCommand.findOne({ commandId }).lean<FeedCommandRecord>();
   if (!command) throw new HttpError(404, 'Feeding command not found.');
   return toPublicCommand(command);
 }
 
-/** Atomically hands the oldest live queued command to the base node. */
 export async function takeNextCommand(deviceId: string, now = new Date()) {
   return FeedCommand.findOneAndUpdate(
     { deviceId, status: 'queued', expiresAt: trusted({ $gt: now }) },
@@ -151,10 +142,6 @@ export async function takeNextCommand(deviceId: string, now = new Date()) {
   ).lean<FeedCommandRecord>();
 }
 
-/**
- * Records the device's result. Idempotent: acks for an executed/failed command
- * change nothing. A late ack for an "unconfirmed" command still applies — the truth wins.
- */
 export async function ackCommand(deviceId: string, commandId: string, ack: AckBody, now = new Date()) {
   const existing = await FeedCommand.findOne({ commandId, deviceId }).lean<FeedCommandRecord>();
   if (!existing) throw new HttpError(404, 'Command not found');
@@ -179,7 +166,6 @@ export async function ackCommand(deviceId: string, commandId: string, ack: AckBo
     { returnDocument: 'after' },
   ).lean<FeedCommandRecord>();
   if (!updated) {
-    // A concurrent ack won the race; report what it recorded.
     const current = await FeedCommand.findById(existing._id).lean<FeedCommandRecord>();
     return { commandId, status: current?.status ?? existing.status };
   }
@@ -207,7 +193,6 @@ interface FeedEventInput {
   commandId: string | null;
 }
 
-/** Returns false if the event was already recorded. */
 async function recordFeedEvent(event: FeedEventInput): Promise<boolean> {
   try {
     if (event.commandId) {
@@ -246,7 +231,6 @@ export async function ingestEvents(device: DeviceRecord, events: EventItem[], no
       }
       if ((dispensedG ?? 0) > 0) await resolveAlert(device.deviceId, 'feed_jam', now);
     } else if (event.type === 'feed_jam') {
-      // Ignore a jam from a late upload if the feeder has dispensed successfully since then.
       const fedSince = await FeedEvent.exists({
         deviceId: device.deviceId,
         ts: trusted({ $gt: event.ts }),
@@ -276,7 +260,6 @@ export async function listFeedEvents(deviceId: string, from: Date | undefined, t
   return FeedEvent.find(filter).sort({ ts: -1 }).limit(limit).lean();
 }
 
-/** Sweeper step (a): queued commands that were never picked up. */
 export async function expireCommands(now = new Date()): Promise<number> {
   const result = await FeedCommand.updateMany(
     { status: 'queued', expiresAt: trusted({ $lte: now }) },
@@ -285,7 +268,6 @@ export async function expireCommands(now = new Date()): Promise<number> {
   return result.modifiedCount;
 }
 
-/** Sweeper step (b): delivered commands with no ack by expiresAt + grace. */
 export async function markUnconfirmed(now = new Date()): Promise<number> {
   const result = await FeedCommand.updateMany(
     { status: 'delivered', expiresAt: trusted({ $lte: new Date(now.getTime() - ACK_GRACE_MS) }) },

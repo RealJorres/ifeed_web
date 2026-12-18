@@ -84,7 +84,6 @@ describe('threshold alerts', () => {
 
     const open = await Alert.find({ status: 'open' }).lean();
     expect(open.map((a) => a.type).sort()).toEqual(['temp_high']);
-    // feed_low cleared on the second reading (70%).
     expect(await Alert.countDocuments({ type: 'feed_low', status: 'resolved' })).toBe(1);
     expect(open[0]?.severity).toBe('critical');
 
@@ -138,7 +137,6 @@ describe('threshold alerts', () => {
     await postReadings([reading(minutesAgo(2), { turbidityNtu: 900 })]).expect(200);
     expect(await Alert.countDocuments({ type: 'turbidity', status: 'open' })).toBe(1);
 
-    // Inside the 10 NTU margin: stays open. Clear of it: resolves.
     await postReadings([reading(minutesAgo(1.5), { turbidityNtu: 495 })]).expect(200);
     expect(await Alert.countDocuments({ type: 'turbidity', status: 'open' })).toBe(1);
     await postReadings([reading(minutesAgo(1), { turbidityNtu: 480 })]).expect(200);
@@ -158,7 +156,6 @@ describe('threshold alerts', () => {
   });
 
   it('remembers which sensors the device has, so unfitted ones stay hidden', async () => {
-    // Like the real field node: no feed level or battery sensor.
     await postReadings([reading(minutesAgo(2), { feedLevelPct: null, batteryV: null })]).expect(200);
     expect((await Device.findOne().lean())?.sensors.sort()).toEqual(
       ['ph', 'phV', 'temperatureC', 'turbidityNtu', 'turbidityV'],

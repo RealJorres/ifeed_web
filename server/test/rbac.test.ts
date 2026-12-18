@@ -39,7 +39,6 @@ describe('roles', () => {
     await request(app).put(`/api/devices/${DEVICE}/settings`).set('Cookie', tech).send(body).expect(403);
     const res = await request(app).put(`/api/devices/${DEVICE}/settings`).set('Cookie', admin).send(body).expect(200);
     expect(res.body.settings.tempMaxC).toBe(31);
-    // Everyone can read them.
     await request(app).get(`/api/devices/${DEVICE}/settings`).set('Cookie', staff).expect(200);
   });
 
@@ -157,7 +156,7 @@ describe('auth', () => {
     await request(app).patch(`/api/users/${id}`).set('Cookie', admin).send({ active: false }).expect(200);
     await request(app).get('/api/auth/me').set('Cookie', cookie).expect(401);
     await request(app).post('/api/auth/login').send({ email, password }).expect(401);
-    expect(await User.countDocuments({ _id: id })).toBe(1); // never hard-deleted
+    expect(await User.countDocuments({ _id: id })).toBe(1);
   });
 
   it('rate-limits login attempts to 5 per minute per IP', async () => {
@@ -184,7 +183,7 @@ describe('auth', () => {
     Object.assign(env, { PROXY_SIGNATURE_SECRET: secret });
     try {
       const sign = (key: string) => jwt.sign({ iss: 'netlify' }, key, { algorithm: 'HS256', expiresIn: 60 });
-      await request(app).get('/api/health').expect(200); // host health checks hit the API directly
+      await request(app).get('/api/health').expect(200);
       await request(app).get('/api/auth/demo').expect(403);
       await request(app).get('/api/auth/demo').set('x-nf-sign', sign('wrong-secret-that-is-at-least-32-chars')).expect(403);
       await request(app).post('/api/device/readings').set('X-Device-Key', key).send({ readings: [reading(new Date())] }).expect(403);

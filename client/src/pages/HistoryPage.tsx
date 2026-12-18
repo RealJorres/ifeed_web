@@ -1,6 +1,7 @@
 import { Download } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { errorText } from '../api/client.ts';
 import { readingsCsvUrl, useFeedEvents, useReadings } from '../api/hooks.ts';
 import type { ChartField, ReadingPoint, User } from '../api/types.ts';
 import { FeedEventTable } from '../components/FeedEventTable.tsx';
@@ -96,7 +97,7 @@ export default function HistoryPage({ user }: { user: User }) {
       {readings.isPending ? (
         <p className="card">Loading charts…</p>
       ) : readings.error ? (
-        <p className="card font-semibold text-red-900">{readings.error.message}</p>
+        <p className="card font-semibold text-red-900">{errorText(readings.error, 'Charts will load as soon as the iFEED server is back.')}</p>
       ) : data.length === 0 ? (
         <p className="card">No readings in this period.</p>
       ) : (
@@ -128,7 +129,6 @@ export default function HistoryPage({ user }: { user: User }) {
 
 type Row = Omit<ReadingPoint, 'ts'> & { t: number };
 
-/** Inserts empty rows where data is missing so offline periods show as gaps, not straight lines. */
 function withGaps(points: ReadingPoint[], bucketMs: number): Row[] {
   const rows: Row[] = [];
   for (const p of points) {
@@ -148,7 +148,6 @@ interface ChartProps {
   field: ChartField;
   tick: (t: number) => string;
   range: { from: Date; to: Date };
-  /** `below`: a lower limit, labelled above its line so the label stays clear of the x-axis. */
   refs: { y: number; label: string; below?: boolean }[];
 }
 

@@ -32,7 +32,6 @@ const alertSchema = new Schema({
   resolvedAt: { type: Date, default: null },
 });
 
-// At most one open or acknowledged alert per (device, type).
 alertSchema.index(
   { deviceId: 1, type: 1 },
   { unique: true, name: 'one_active_per_type', partialFilterExpression: { status: { $in: ACTIVE_ALERT_STATUSES } } },

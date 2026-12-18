@@ -10,7 +10,6 @@ interface Props {
   onCancel: () => void;
 }
 
-/** Native <dialog>: focus trapping, Esc to close, and screen-reader support for free. */
 export function ConfirmDialog({ open, title, children, confirmLabel, danger, onConfirm, onCancel }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {

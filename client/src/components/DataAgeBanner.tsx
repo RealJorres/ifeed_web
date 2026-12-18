@@ -6,11 +6,9 @@ import { freshness } from '../lib/status.ts';
 interface Props {
   device: DeviceSummary;
   serverNowMs: number;
-  /** The last refresh from the server failed (phone offline, server down). */
   fetchFailed: boolean;
 }
 
-/** Always-visible statement of how old the numbers on screen are. */
 export function DataAgeBanner({ device, serverNowMs, fetchFailed }: Props) {
   const state = freshness(device, serverNowMs);
   const ts = device.latestReading?.ts;

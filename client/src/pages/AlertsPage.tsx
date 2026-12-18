@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { errorText } from '../api/client.ts';
 import { useAlerts } from '../api/hooks.ts';
 import type { AlertStatus } from '../api/types.ts';
 import { AlertList } from '../components/AlertList.tsx';
@@ -37,7 +38,7 @@ export function AlertsPage() {
         {alerts.isPending ? (
           <p>Loading…</p>
         ) : alerts.error ? (
-          <p className="font-semibold text-red-900">{alerts.error.message}</p>
+          <p className="font-semibold text-red-900">{errorText(alerts.error, 'Alerts will load as soon as the iFEED server is back.')}</p>
         ) : (
           <AlertList alerts={alerts.data.alerts} emptyText={tab.empty} />
         )}

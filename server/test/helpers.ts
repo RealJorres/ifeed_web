@@ -13,7 +13,6 @@ export const app = createApp({ loginLimit: 1000, deviceLimit: 10_000 });
 
 export async function connectTestDb(): Promise<void> {
   await connectDb(`${inject('mongoUri')}ifeed_test_${randomUUID().slice(0, 8)}`);
-  // Unique and partial indexes enforce business rules, so they must exist before tests run.
   await Promise.all(Object.values(mongoose.models).map((model) => model.init()));
 }
 
@@ -39,7 +38,6 @@ export async function createUser(role: Role, overrides: { active?: boolean } = {
   return { id: String(user._id), email: user.email, password: PASSWORD };
 }
 
-/** Logs in and returns the session cookie ("name=value"). */
 export async function loginAs(role: Role): Promise<string> {
   const { email, password } = await createUser(role);
   const res = await request(app).post('/api/auth/login').send({ email, password }).expect(200);
@@ -62,7 +60,6 @@ export async function createDevice(deviceId = 'ifeed-cage-01', { online = true }
   return { deviceId, key };
 }
 
-/** Unix seconds, like the firmware sends. */
 export function unix(date: Date | number): number {
   return Math.floor((typeof date === 'number' ? date : date.getTime()) / 1000);
 }

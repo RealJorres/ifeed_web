@@ -10,7 +10,6 @@ import { ConfirmDialog } from './ConfirmDialog.tsx';
 export function FeedPanel({ device }: { device: DeviceSummary }) {
   const portions = device.feedPortionsG;
   const [chosen, setChosen] = useState<number | null>(null);
-  // Falls back to the first portion if an admin's new limits removed the chosen one.
   const portion = chosen !== null && portions.includes(chosen) ? chosen : portions[0];
   const [confirming, setConfirming] = useState(false);
   const [trackedId, setTrackedId] = useState<string | null>(null);
@@ -20,13 +19,11 @@ export function FeedPanel({ device }: { device: DeviceSummary }) {
   const create = useCreateFeedCommand(device.deviceId);
   const command = useFeedCommand(trackedId);
 
-  // Resume tracking a command that is already in flight (page reload, another user).
   const pendingId = device.feed.pendingCommandId;
   useEffect(() => {
     if (pendingId && pendingId !== dismissedId && pendingId !== trackedId) setTrackedId(pendingId);
   }, [pendingId, dismissedId, trackedId]);
 
-  // When the command finishes, refresh everything it affects.
   const finished = command.data && !isCommandActive(command.data);
   useEffect(() => {
     if (!finished) return;

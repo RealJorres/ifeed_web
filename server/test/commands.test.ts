@@ -67,7 +67,6 @@ describe('feed command lifecycle', () => {
     const { commandId } = (await feed(500).expect(201)).body.command;
     await FeedCommand.updateOne({ commandId }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
     await next().expect(204);
-    // Reported as expired right away, and it no longer blocks a new feed.
     expect((await status(commandId)).status).toBe('expired');
     await feed(500).expect(201);
   });
@@ -76,7 +75,7 @@ describe('feed command lifecycle', () => {
     const { commandId } = (await feed(500).expect(201)).body.command;
     await next().expect(200);
 
-    await runSweep(afterSec(150)); // past expiresAt (120 s) but inside the 60 s grace
+    await runSweep(afterSec(150));
     expect((await status(commandId)).status).toBe('delivered');
 
     await runSweep(afterSec(181));

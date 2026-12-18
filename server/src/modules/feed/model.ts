@@ -3,7 +3,6 @@ import mongoose, { Schema, type Types } from 'mongoose';
 
 export const COMMAND_STATUSES = ['queued', 'delivered', 'executed', 'failed', 'expired', 'unconfirmed'] as const;
 export type CommandStatus = (typeof COMMAND_STATUSES)[number];
-/** Statuses during which the command may still dispense feed. */
 export const PENDING_STATUSES: CommandStatus[] = ['queued', 'delivered'];
 
 export const FEED_SOURCES = ['schedule', 'manual_web', 'manual_button'] as const;
@@ -30,7 +29,6 @@ const feedCommandSchema = new Schema(
 
 feedCommandSchema.index({ deviceId: 1, createdAt: -1 });
 feedCommandSchema.index({ status: 1, expiresAt: 1 });
-// At most one queued/delivered command per device, even under concurrent requests.
 feedCommandSchema.index(
   { deviceId: 1 },
   { unique: true, name: 'one_pending_per_device', partialFilterExpression: { status: { $in: PENDING_STATUSES } } },
@@ -66,7 +64,6 @@ const feedEventSchema = new Schema(
 
 feedEventSchema.index({ deviceId: 1, ts: 1, source: 1 }, { unique: true });
 feedEventSchema.index({ deviceId: 1, ts: -1 });
-// One feed event per web command, whether it came from the ack or from a device event.
 feedEventSchema.index(
   { commandId: 1 },
   { unique: true, name: 'one_event_per_command', partialFilterExpression: { commandId: { $type: 'string' } } },

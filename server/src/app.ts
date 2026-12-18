@@ -24,9 +24,7 @@ import { userRoutes } from './modules/users/routes.ts';
 const CLIENT_DIST = fileURLToPath(new URL('../../client/dist/', import.meta.url));
 
 export interface AppOptions {
-  /** Login attempts per minute per IP. */
   loginLimit?: number;
-  /** Device API requests per minute per IP. */
   deviceLimit?: number;
 }
 
@@ -38,12 +36,10 @@ export function createApp({ loginLimit = 5, deviceLimit = 120 }: AppOptions = {}
     helmet({
       contentSecurityPolicy: {
         directives: {
-          // The Vite build only emits same-origin scripts and stylesheets.
           'script-src': ["'self'"],
           'style-src': ["'self'"],
           'img-src': ["'self'", 'data:'],
           'connect-src': ["'self'"],
-          // TLS is terminated by the host; upgrading would break plain-http local runs.
           'upgrade-insecure-requests': null,
         },
       },
@@ -56,7 +52,6 @@ export function createApp({ loginLimit = 5, deviceLimit = 120 }: AppOptions = {}
       customLogLevel: (req, res, err) => {
         if (err || res.statusCode >= 500) return 'error';
         if (res.statusCode >= 400) return 'warn';
-        // The base node polls every few seconds; empty polls and heartbeats are noise.
         const quiet = req.url === '/api/device/commands/next' || req.url === '/api/device/ping';
         return res.statusCode === 204 && quiet ? 'debug' : 'info';
       },
@@ -70,12 +65,9 @@ export function createApp({ loginLimit = 5, deviceLimit = 120 }: AppOptions = {}
     res.status(db ? 200 : 503).json({ status: db ? 'ok' : 'degraded', db: db ? 'up' : 'down', time: new Date() });
   });
 
-  // Everything below health must come through the Netlify proxy when PROXY_SIGNATURE_SECRET is set.
   app.use('/api', requireProxySignature);
 
-  // Base node API: X-Device-Key only.
   const deviceApi = Router();
-  // Heartbeat: deviceAuth already recorded "last seen". Keeps the base node "online" while it has nothing to upload.
   deviceApi.get('/ping', validate({}), (_req, res) => {
     res.status(204).end();
   });
@@ -94,7 +86,6 @@ export function createApp({ loginLimit = 5, deviceLimit = 120 }: AppOptions = {}
     apiNotFound,
   );
 
-  // Browser API: session cookie only.
   const loginLimiter = rateLimit({
     windowMs: 60_000,
     limit: loginLimit,
@@ -106,7 +97,6 @@ export function createApp({ loginLimit = 5, deviceLimit = 120 }: AppOptions = {}
   app.use('/api', requireAuth, deviceRoutes, readingUserRoutes, feedUserRoutes, alertRoutes, userRoutes);
   app.use('/api', apiNotFound);
 
-  // Production: serve the built client from the same origin.
   if (existsSync(join(CLIENT_DIST, 'index.html'))) {
     app.use(
       express.static(CLIENT_DIST, {

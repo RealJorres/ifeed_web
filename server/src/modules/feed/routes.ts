@@ -26,7 +26,6 @@ import {
   takeNextCommand,
 } from './service.ts';
 
-/** Mounted under /api/device (base node, X-Device-Key). */
 export const feedDeviceRoutes = Router();
 
 feedDeviceRoutes.post('/events', validate({ body: eventsBody }), async (req, res) => {
@@ -47,7 +46,6 @@ feedDeviceRoutes.get('/commands/next', validate({}), async (req, res) => {
   res.json({
     commandId: command.commandId,
     portionG: command.portionG,
-    // Unix seconds, like every device timestamp. The field node must not dispense after this.
     expiresAt: Math.floor(command.expiresAt.getTime() / 1000),
   });
 });
@@ -64,7 +62,6 @@ feedDeviceRoutes.post(
   },
 );
 
-/** Mounted under /api (users, session cookie). */
 export const feedUserRoutes = Router();
 
 feedUserRoutes.post(

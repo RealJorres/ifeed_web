@@ -8,8 +8,6 @@ const STYLES: Record<Level, { label: string; className: string; Icon: typeof Che
   unknown: { label: 'No reading', className: 'bg-slate-100 text-slate-800 border-slate-500', Icon: HelpCircle },
 };
 
-/** Status is always icon + text, never color alone. */
-/** `stale`: the status describes old data, so it is labelled "Last: …" and drawn neutral. */
 export function StatusBadge({ level, label, stale }: { level: Level; label?: string; stale?: boolean }) {
   const { className, Icon, label: defaultLabel } = STYLES[level];
   const text = label ?? defaultLabel;

@@ -7,7 +7,6 @@ declare module 'vitest' {
   }
 }
 
-/** One in-memory MongoDB for the whole run; each test file uses its own database. */
 export default async function setup(project: TestProject) {
   const mongo = await MongoMemoryServer.create();
   project.provide('mongoUri', mongo.getUri());

@@ -20,10 +20,8 @@ export function hashPassword(password: string): Promise<string> {
   return argon2.hash(password, { type: argon2.argon2id });
 }
 
-// Used when the email is unknown so both paths take about the same time.
 const dummyHash = hashPassword('timing-equaliser-not-a-real-password');
 
-/** Returns the user on success, or null. Never says which part was wrong. */
 export async function verifyLogin(email: string, password: string): Promise<UserRecord | null> {
   const user = await User.findOne({ email: email.toLowerCase() })
     .select('+passwordHash')
@@ -42,7 +40,6 @@ export function signSessionToken(userId: string): string {
   return jwt.sign({}, env.JWT_SECRET, { algorithm: 'HS256', subject: userId, expiresIn: SESSION_TTL_SEC });
 }
 
-/** Returns the user id from a valid token, or null. */
 export function verifySessionToken(token: string): string | null {
   try {
     const payload = jwt.verify(token, env.JWT_SECRET, { algorithms: ['HS256'] });

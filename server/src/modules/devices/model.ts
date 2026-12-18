@@ -5,7 +5,6 @@ export interface DeviceSettings {
   tempMaxC: number;
   phMin: number;
   phMax: number;
-  /** null = turbidity alerts off (e.g. until the sensor's clean-water voltage is calibrated). Higher NTU = murkier. */
   turbidityAlertAboveNtu: number | null;
   feedLowPct: number;
   batteryLowV: number;
@@ -56,7 +55,6 @@ export interface DeviceRecord {
   location: string;
   lastSeenAt: Date | null;
   firmwareVersion: string | null;
-  /** Sensor fields this device has ever sent a value for (see SENSOR_FIELDS). Unfitted sensors stay out of the UI. */
   sensors: string[];
   settings: DeviceSettings;
   createdAt: Date;
@@ -67,7 +65,6 @@ const deviceSchema = new Schema(
     deviceId: { type: String, required: true, unique: true, trim: true },
     name: { type: String, required: true, trim: true },
     location: { type: String, default: '', trim: true },
-    // SHA-256 (hex) of the device API key. The key itself is never stored.
     apiKeyHash: { type: String, required: true, unique: true, select: false },
     lastSeenAt: { type: Date, default: null },
     firmwareVersion: { type: String, default: null },

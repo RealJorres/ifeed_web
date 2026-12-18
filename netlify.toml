@@ -1,21 +1,11 @@
-# Netlify serves the React client. The API runs on Render (see README "Deploy: Netlify + Render");
-# Netlify forwards /api/* to it, so the browser only ever talks to the Netlify address (one origin, no CORS,
-# and the SameSite=Strict session cookie keeps working).
-
 [build]
   command = "npm run build -w client"
   publish = "client/dist"
 
 [build.environment]
-  # The test-only MongoDB binary isn't needed to build the client.
   MONGOMS_DISABLE_POSTINSTALL = "1"
-  # The build needs devDependencies (tsc, vite). Netlify skips them when NODE_ENV=production is set,
-  # so always include them. NODE_ENV doesn't belong on Netlify anyway: it's a Render (server) setting.
   NPM_FLAGS = "--include=dev"
 
-# 1. API → Render. CHANGE the host if your Render service URL is different.
-#    `signed` names a Netlify environment variable; its value must equal PROXY_SIGNATURE_SECRET on Render.
-#    Netlify then signs every proxied request, and the API refuses requests that skipped Netlify.
 [[redirects]]
   from = "/api/*"
   to = "https://ifeed-api.onrender.com/api/:splat"
@@ -23,13 +13,11 @@
   force = true
   signed = "API_SIGNATURE_TOKEN"
 
-# 2. Client-side routes (/history, /alerts, …) → the single-page app.
 [[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200
 
-# Same security headers the Express server sends with helmet.
 [[headers]]
   for = "/*"
   [headers.values]

@@ -7,13 +7,10 @@ import { expireCommands, markUnconfirmed } from '../modules/feed/service.ts';
 
 const INTERVAL_MS = 60_000;
 
-/** One pass of the background job. Safe to run repeatedly. */
 export async function runSweep(now = new Date()) {
   const expired = await expireCommands(now);
   const unconfirmed = await markUnconfirmed(now);
 
-  // (c) Offline alerts. Devices that have never connected are not installed yet, so they are skipped.
-  // Resolution happens in deviceAuth, the moment the base node calls in again.
   let offline = 0;
   const devices = await Device.find({ lastSeenAt: trusted({ $ne: null }) }).lean<DeviceRecord[]>();
   for (const device of devices) {

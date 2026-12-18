@@ -4,8 +4,6 @@ import { FEED_SOURCES } from './model.ts';
 
 const grams = z.number().min(0).max(10_000);
 
-// ---- Device API ----
-
 export const eventItem = z.strictObject({
   ts: deviceTs,
   type: z.enum(['feed', 'feed_jam', 'boot']),
@@ -13,7 +11,6 @@ export const eventItem = z.strictObject({
   portionG: grams.nullable().optional(),
   dispensedG: grams.nullable().optional(),
   commandId: z.uuid().nullable().optional(),
-  // Optional on "boot" so the dashboard can show the running firmware.
   firmwareVersion: z.string().trim().min(1).max(40).nullable().optional(),
 });
 export type EventItem = z.infer<typeof eventItem>;
@@ -32,8 +29,6 @@ export const ackBody = z.strictObject({
   error: z.string().trim().max(200).nullable().optional(),
 });
 export type AckBody = z.infer<typeof ackBody>;
-
-// ---- User API ----
 
 export const createCommandBody = z.strictObject({
   portionG: z.number().int('Portion must be a whole number of grams').positive(),

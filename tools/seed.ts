@@ -1,8 +1,3 @@
-/**
- * Creates the first admin user and the device, then prints the device API key once.
- * Usage: npm run seed   (reads ../.env)
- * Safe to re-run: existing users/devices are left untouched.
- */
 import { z } from 'zod';
 import { connectDb, disconnectDb } from '../server/src/db.ts';
 import { hashPassword } from '../server/src/modules/auth/service.ts';

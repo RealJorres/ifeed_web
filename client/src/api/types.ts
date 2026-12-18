@@ -1,5 +1,3 @@
-// Shapes returned by the iFEED server. Dates arrive as ISO 8601 strings (UTC).
-
 export type Role = 'admin' | 'staff' | 'technician';
 
 export interface User {
@@ -16,7 +14,6 @@ export interface DeviceSettings {
   tempMaxC: number;
   phMin: number;
   phMax: number;
-  /** null = turbidity alerts off. Higher NTU = murkier. */
   turbidityAlertAboveNtu: number | null;
   feedLowPct: number;
   batteryLowV: number;
@@ -65,11 +62,9 @@ export interface DeviceSummary {
   dataAgeSec: number | null;
   latestReading: LatestReading | null;
   openAlertCount: number;
-  /** Sensor fields this device has ever reported. Feed level and battery are hidden until they appear here. */
   sensors: string[];
   settings: DeviceSettings;
   feed: FeedAvailability;
-  /** The portions a user can request right now, from the server. */
   feedPortionsG: number[];
   diagnostics?: Diagnostics;
 }
@@ -83,7 +78,6 @@ export interface ReadingPoint {
   batteryV: number | null;
 }
 
-/** The averaged values a chart or sparkline can plot. */
 export type ChartField = Exclude<keyof ReadingPoint, 'ts'>;
 
 export type CommandStatus = 'queued' | 'delivered' | 'executed' | 'failed' | 'expired' | 'unconfirmed';

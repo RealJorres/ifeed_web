@@ -10,7 +10,6 @@ interface Props {
   value: string;
   unit: string;
   level: Level;
-  /** False when the data is stale or offline: the value is shown as "last known", never as live. */
   live: boolean;
   asOf: string | null;
   limits: string;

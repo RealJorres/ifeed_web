@@ -4,7 +4,6 @@ const manilaTime = new Intl.DateTimeFormat('en-PH', {
   minute: '2-digit',
 });
 
-/** "10:32 AM" in farm-local time, for plain-language messages. */
 export function formatManilaTime(date: Date): string {
   return manilaTime.format(date);
 }

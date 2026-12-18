@@ -26,7 +26,6 @@ export function authRoutes(loginLimiter: RequestHandler): Router {
     res.status(204).end();
   });
 
-  // Public on purpose: demo deployments show a sign-in on the login page. Off unless DEMO_* are set.
   router.get('/demo', validate({}), (_req, res) => {
     const { DEMO_EMAIL: email, DEMO_PASSWORD: password } = env;
     res.json({ demo: email && password ? { email, password } : null });
