@@ -9,7 +9,7 @@
 #include <Preferences.h>
 #include <time.h>
 
-#define FIRMWARE_VERSION "base-1.1.0"
+#define FIRMWARE_VERSION "base-1.2.0"
 #define API_HOST         "ifeed.netlify.app"
 
 #define LORA_SS        5
@@ -100,6 +100,39 @@ bool wifiWasConnected = false;
 unsigned long lastContact = 0;
 unsigned long lastWifiAttempt = 0;
 
+const int COMMAND_ID_LEN = 36;
+const unsigned long COMMAND_POLL_INTERVAL = 10000;
+const unsigned long COMMAND_RESEND_INTERVAL = 1700;
+const unsigned long READINGS_INTERVAL = 30000;
+const unsigned long REPLY_DELAY_MS = 120;
+unsigned long radioBusyUntil = 0;
+
+struct FeedCommand {
+  bool     active;
+  char     id[COMMAND_ID_LEN + 1];
+  int      portionG;
+  uint32_t expiresAt;
+};
+FeedCommand command = {};
+unsigned long lastCommandSend = 0;
+volatile bool fieldLinkUp = false;
+
+enum ReportState { REPORT_FREE, REPORT_WAITING, REPORT_DONE };
+struct FeedReport {
+  ReportState state;
+  uint32_t    id;
+  char        kind;
+  uint32_t    ts;
+  int         portionG;
+  int         dispensedG;
+  char        commandId[COMMAND_ID_LEN + 1];
+  int         result;
+  unsigned long doneAt;
+};
+const int REPORT_SLOTS = 8;
+FeedReport reports[REPORT_SLOTS] = {};
+SemaphoreHandle_t feedLock;
+
 const char* ROOT_CA = R"PEM(
 -----BEGIN CERTIFICATE-----
 MIIDjjCCAnagAwIBAgIQAzrx5qcRqaC7KGSxHQn65TANBgkqhkiG9w0BAQsFADBh
@@ -134,6 +167,7 @@ void setup() {
 
   sdLock = xSemaphoreCreateMutex();
   settingsLock = xSemaphoreCreateMutex();
+  feedLock = xSemaphoreCreateMutex();
   loadSettings();
 
   Wire.begin(21, 22);
@@ -171,12 +205,14 @@ void loop() {
       loraReady = initLoRa();
       if (loraReady) lcdLine(1, "Waiting for field...");
     }
-  } else {
+  } else if (radioFree()) {
     int packetSize = LoRa.parsePacket();
     if (packetSize) {
       handlePacket(packetSize);
     }
+    sendToField();
   }
+  fieldLinkUp = loraReady && haveData && millis() - lastPacketTime <= LINK_TIMEOUT;
 
   if (!sdReady && millis() - lastSdRetry >= SD_RETRY_INTERVAL) {
     lastSdRetry = millis();
@@ -226,6 +262,14 @@ void handlePacket(int packetSize) {
 
   char* f[9];
   int n = splitCSV(buf, f, 9);
+  if (n == 2 && strcmp(f[0], "IFK") == 0) {
+    commandReceived(f[1]);
+    return;
+  }
+  if (n == 8 && strcmp(f[0], "IFR") == 0) {
+    handleFeedReport(f);
+    return;
+  }
   if (n != 8 || strcmp(f[0], "IFD") != 0) {
     Serial.printf("Ignored packet (not iFEED or old format): %d bytes, RSSI %d dBm\n", packetSize, rssi);
     return;
@@ -265,6 +309,116 @@ void handlePacket(int packetSize) {
                 saved ? (sdReady ? "SD: saved" : "SD missing: queued in RAM") : "NOT SAVED");
 
   showData();
+}
+
+uint32_t airtimeMs(size_t len) {
+  const uint32_t symbols = 8 + (8 * len + 16 + 27) / 28 * 5;
+  return (symbols * 1024 + 12544) / 1000 + 1;
+}
+
+bool radioFree() { return (long)(millis() - radioBusyUntil) >= 0; }
+
+bool transmit(const char* packet) {
+  if (!LoRa.beginPacket()) {
+    Serial.println("LoRa stuck while sending. Restarting the radio.");
+    loraReady = initLoRa();
+    return false;
+  }
+  LoRa.print(packet);
+  LoRa.endPacket(true);
+  radioBusyUntil = millis() + airtimeMs(strlen(packet)) + 20;
+  return true;
+}
+
+void sendToField() {
+  if (!radioFree()) return;
+  char packet[80] = "";
+
+  xSemaphoreTake(feedLock, portMAX_DELAY);
+  for (int i = 0; i < REPORT_SLOTS; i++) {
+    if (reports[i].state != REPORT_DONE || millis() - reports[i].doneAt < REPLY_DELAY_MS) continue;
+    snprintf(packet, sizeof(packet), "IFA,%lu", (unsigned long)reports[i].id);
+    reports[i].state = REPORT_FREE;
+    break;
+  }
+  if (packet[0] == '\0' && command.active) {
+    if ((uint32_t)time(nullptr) >= command.expiresAt) {
+      command.active = false;
+      Serial.println("Feed Now: no answer from the field node in time. Check the cage before feeding again.");
+    } else if (millis() - lastCommandSend >= COMMAND_RESEND_INTERVAL) {
+      lastCommandSend = millis();
+      snprintf(packet, sizeof(packet), "IFC,%s,%d,%lu", command.id, command.portionG, (unsigned long)command.expiresAt);
+    }
+  }
+  xSemaphoreGive(feedLock);
+
+  if (packet[0] != '\0') transmit(packet);
+}
+
+void commandReceived(const char* id) {
+  xSemaphoreTake(feedLock, portMAX_DELAY);
+  const bool matches = command.active && strcmp(command.id, id) == 0;
+  if (matches) command.active = false;
+  xSemaphoreGive(feedLock);
+  if (matches) Serial.println("Feed Now: the field node has the command.");
+}
+
+void handleFeedReport(char* f[]) {
+  FeedReport report = {};
+  report.state = REPORT_WAITING;
+  report.id = strtoul(f[1], NULL, 10);
+  report.kind = f[2][0];
+  report.portionG = atoi(f[4]);
+  report.dispensedG = f[5][0] == '\0' ? -1 : atoi(f[5]);
+  strlcpy(report.commandId, f[6], sizeof(report.commandId));
+  report.result = atoi(f[7]);
+  const bool validTime = manilaTimestampToUnix(f[3], &report.ts);
+  const bool fromWeb = report.kind == 'W';
+  if (!fromWeb && report.kind != 'S' && report.kind != 'B') return;
+  if (fromWeb && strlen(report.commandId) != COMMAND_ID_LEN) return;
+  if (fromWeb) commandReceived(report.commandId);
+
+  bool isNew = false;
+  xSemaphoreTake(feedLock, portMAX_DELAY);
+  int slot = -1;
+  for (int i = 0; i < REPORT_SLOTS; i++) {
+    if (reports[i].state != REPORT_FREE && reports[i].id == report.id) { slot = -2; break; }
+    if (reports[i].state == REPORT_FREE && slot == -1) slot = i;
+  }
+  if (slot >= 0) {
+    if (!fromWeb && !validTime) {
+      report.state = REPORT_DONE;
+      report.doneAt = millis();
+    }
+    reports[slot] = report;
+    isNew = true;
+  }
+  xSemaphoreGive(feedLock);
+
+  if (!isNew) return;
+  if (!fromWeb && !validTime) {
+    Serial.println("Feeding record dropped: the field node's clock is not set.");
+    return;
+  }
+  Serial.printf("Feeding record #%lu from the field node: %s, %s\n", (unsigned long)report.id,
+                fromWeb ? "Feed Now" : report.kind == 'S' ? "schedule" : "button", feedResultText(report.result));
+  xTaskNotifyGive(uploadTaskHandle);
+}
+
+const char* feedResultText(int result) {
+  switch (result) {
+    case 0:  return "completed";
+    case 1:  return "the feeder's flow rate has not been measured yet";
+    case 2:  return "that amount would keep the gate open too long";
+    case 3:  return "the feeder was already feeding";
+    case 4:  return "the feeder is being tested or calibrated at the cage";
+    case 5:  return "the command reached the cage too late";
+    case 6:  return "the feeder's clock is wrong";
+    case 7:  return "that amount is not allowed";
+    case 8:  return "feeding was stopped at the cage";
+    case 9:  return "the feeder could not save the command";
+    default: return "unknown problem at the feeder";
+  }
 }
 
 bool initSD() {
@@ -859,6 +1013,76 @@ int uploadReadings(bool* moreLeft) {
   return code;
 }
 
+int uploadReports() {
+  for (int i = 0; i < REPORT_SLOTS; i++) {
+    xSemaphoreTake(feedLock, portMAX_DELAY);
+    const FeedReport report = reports[i];
+    xSemaphoreGive(feedLock);
+    if (report.state != REPORT_WAITING) continue;
+
+    char grams[12] = "null";
+    if (report.dispensedG >= 0) snprintf(grams, sizeof(grams), "%d", report.dispensedG);
+    char body[240], path[72];
+    if (report.kind == 'W') {
+      snprintf(path, sizeof(path), "/commands/%s/ack", report.commandId);
+      if (report.result == 0) snprintf(body, sizeof(body), "{\"status\":\"executed\",\"dispensedG\":%s}", grams);
+      else snprintf(body, sizeof(body), "{\"status\":\"failed\",\"dispensedG\":%s,\"error\":\"%s\"}", grams,
+                    feedResultText(report.result));
+    } else {
+      snprintf(path, sizeof(path), "/events");
+      snprintf(body, sizeof(body),
+               "{\"events\":[{\"ts\":%lu,\"type\":\"feed\",\"source\":\"%s\",\"portionG\":%d,\"dispensedG\":%s}]}",
+               (unsigned long)report.ts, report.kind == 'S' ? "schedule" : "manual_button", report.portionG, grams);
+    }
+
+    String response;
+    const int code = apiRequest("POST", path, body, &response);
+    const bool refused = code == 400 || code == 404 || code == 409;
+    if (code != 200 && !refused) return code;
+    if (refused) Serial.printf("Feeding record #%lu refused by the website (%d).\n", (unsigned long)report.id, code);
+    else if (jsonCount(response, "rejected") > 0) Serial.println("Feeding record rejected: the field node's clock is ahead.");
+    else Serial.printf("Feeding record #%lu sent to the website.\n", (unsigned long)report.id);
+
+    xSemaphoreTake(feedLock, portMAX_DELAY);
+    reports[i].state = REPORT_DONE;
+    reports[i].doneAt = millis();
+    xSemaphoreGive(feedLock);
+  }
+  return 0;
+}
+
+int fetchCommand() {
+  xSemaphoreTake(feedLock, portMAX_DELAY);
+  const bool busy = command.active;
+  xSemaphoreGive(feedLock);
+  if (busy || !fieldLinkUp || time(nullptr) < 1700000000) return 0;
+
+  String response;
+  const int code = apiRequest("GET", "/commands/next", "", &response);
+  if (code != 200) return code;
+
+  FeedCommand next = {};
+  const int idAt = response.indexOf("\"commandId\":\"");
+  if (idAt >= 0) strlcpy(next.id, response.c_str() + idAt + 13, sizeof(next.id));
+  next.portionG = (int)jsonCount(response, "portionG");
+  next.expiresAt = (uint32_t)jsonCount(response, "expiresAt");
+  if (strlen(next.id) != COMMAND_ID_LEN || next.portionG <= 0 || next.expiresAt == 0) {
+    Serial.println("Feed Now: could not read the website's command.");
+    return code;
+  }
+  next.active = true;
+  xSemaphoreTake(feedLock, portMAX_DELAY);
+  command = next;
+  lastCommandSend = millis() - COMMAND_RESEND_INTERVAL;
+  xSemaphoreGive(feedLock);
+  Serial.printf("Feed Now: %d g requested on the website. Sending to the field node.\n", next.portionG);
+  return code;
+}
+
+bool isRetryCode(int code) {
+  return code != 0 && code != 200 && code != 204 && code != 400 && code != 404 && code != 413;
+}
+
 int sendBootEvent() {
   time_t now = time(nullptr);
   if (now < 1700000000) return 0;
@@ -892,6 +1116,9 @@ void uploadTask(void* param) {
   WiFi.setAutoReconnect(true);
   tls.setCACert(ROOT_CA);
   unsigned long backoffMs = 0;
+  unsigned long lastPoll = 0;
+  unsigned long lastReadings = 0;
+  bool moreLeft = true;
 
   for (;;) {
     xSemaphoreTake(settingsLock, portMAX_DELAY);
@@ -920,22 +1147,32 @@ void uploadTask(void* param) {
       if (bootCode != 0) setWebStatusFromCode(bootCode);
     }
 
-    bool moreLeft = false;
-    int code = uploadReadings(&moreLeft);
+    int code = uploadReports();
+
+    if (!isRetryCode(code) && millis() - lastPoll >= COMMAND_POLL_INTERVAL) {
+      lastPoll = millis();
+      const int commandCode = fetchCommand();
+      if (commandCode != 0) code = commandCode;
+    }
+    if (!isRetryCode(code) && (moreLeft || millis() - lastReadings >= READINGS_INTERVAL)) {
+      lastReadings = millis();
+      const int readingsCode = uploadReadings(&moreLeft);
+      if (readingsCode != 0) code = readingsCode;
+    }
     if (code == 0 && millis() - lastContact >= HEARTBEAT_INTERVAL) {
       code = apiRequest("GET", "/ping", "", nullptr);
     }
     if (code != 0) setWebStatusFromCode(code);
 
-    unsigned long waitMs;
+    unsigned long waitMs = 1000;
     if (code == 401) {
       waitMs = 60000;
-    } else if (code == 0 || code == 200 || code == 204 || code == 400 || code == 413) {
-      backoffMs = 0;
-      waitMs = moreLeft ? 1000 : 5000;
-    } else {
+    } else if (isRetryCode(code)) {
+      moreLeft = true;
       backoffMs = backoffMs == 0 ? 10000 : min(backoffMs * 2, 60000UL);
       waitMs = backoffMs;
+    } else {
+      backoffMs = 0;
     }
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(waitMs));
   }

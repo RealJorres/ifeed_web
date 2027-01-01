@@ -132,7 +132,7 @@ Send 1–200 events per request.
 | `type` | `"feed"` \| `"feed_jam"` \| `"boot"` | required |
 | `source` | `"schedule"` \| `"manual_button"` \| `"manual_web"` | for `feed`; defaults to `schedule` (or `manual_web` if `commandId` is set) |
 | `portionG` | number \| null | grams requested |
-| `dispensedG` | number \| null | grams measured by the load cell |
+| `dispensedG` | number \| null | grams fed (measured or estimated) |
 | `commandId` | UUID \| null | only for feeds triggered by a web command |
 | `firmwareVersion` | string \| null | for `boot`; shown under Diagnostics (≤ 40 chars) |
 
@@ -167,7 +167,7 @@ Response `200`:
 
 `GET /api/device/commands/next`
 
-Poll every few seconds (the simulator uses 3 s) while online. This call atomically takes the oldest
+Poll regularly while online (the base node firmware uses 10 s, the simulator 3 s). This call atomically takes the oldest
 non-expired queued command and marks it **delivered**, so each command is handed out once.
 
 Response `204 No Content`: nothing to do.
@@ -204,7 +204,7 @@ showing the base node online (and reports a quiet field node as *stale data*, no
 | Field | Type | Notes |
 |---|---|---|
 | `status` | `"executed"` \| `"failed"` | required |
-| `dispensedG` | number \| null | grams measured by the load cell (send even on failure if any feed came out) |
+| `dispensedG` | number \| null | grams fed, measured or estimated (send even on failure if any feed came out) |
 | `error` | string \| null | short reason for `failed`, ≤ 200 chars, shown to the user verbatim |
 
 Success:
@@ -245,7 +245,25 @@ Response `200`:
 
 `firmware/base_node/` in this project is a complete base node sketch built on this contract: it keeps the SD log as the
 upload buffer, converts the field node's Philippine-time timestamps to UTC, uploads in batches of 100, retries with
-back-off, and sends a heartbeat. Wi-Fi and the device key are entered with AT commands in Serial Monitor. It doesn't fetch feed commands yet.
+back-off, and sends a heartbeat. Wi-Fi and the device key are entered with AT commands in Serial Monitor.
+It fetches feed commands every 10 s while it hears the field node, and relays them over LoRa to `firmware/field_node/`.
+
+That field node has no load cell on the hopper: its `dispensedG` is **estimated** from gate-open time and a measured flow rate.
+It sends `dispensedG: 0` for a skipped scheduled feed, `null` when power was lost mid-feed, and never sends `feed_jam`.
+
+### LoRa messages between the nodes
+
+| Message | Direction | Meaning |
+|---|---|---|
+| `IFD,<seq>,<time>,<temp_c>,<turb_v>,<turb_ntu>,<ph_v>,<ph>` | field → base | Readings |
+| `IFC,<commandId>,<grams>,<expiresAt>` | base → field | Feed command, repeated every 1.7 s until `IFK` or expiry |
+| `IFK,<commandId>` | field → base | Command received |
+| `IFR,<id>,<S\|B\|W>,<time>,<grams>,<dispensed>,<commandId>,<result>` | field → base | Feeding record (schedule, button, website), repeated until `IFA` |
+| `IFA,<id>` | base → field | The website has the record |
+
+`<time>` is Philippine time, `<expiresAt>` is Unix seconds UTC. `<dispensed>` is empty when unknown.
+`<result>`: 0 completed, 1 flow rate not measured, 2 open too long, 3 already feeding, 4 being calibrated, 5 too late,
+6 clock wrong, 7 amount not allowed, 8 stopped at the cage, 9 could not save the command.
 
 ## Example base-node loop
 

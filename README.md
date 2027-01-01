@@ -21,6 +21,7 @@ Device API contract for the firmware: [docs/device-api.md](docs/device-api.md).
 | `client/` | Vite + React 19 + React Router (declarative) + TanStack Query + Tailwind v4 |
 | `tools/` | `seed.ts` (first admin + device) and `simulate-device.ts` (fake base node) |
 | `docs/` | Device API contract |
+| `firmware/` | ESP32 sketches for the base node (receiver) and the field node (cage) |
 
 ## Local setup
 
@@ -201,13 +202,63 @@ How it behaves:
 - **Unset field clock:** rows dated before 2024 can't be placed in time, so they stay on the SD card and are not uploaded.
   Serial Monitor says how many were skipped.
 - **Heartbeat:** with nothing to upload it calls `/api/device/ping` every minute, so the site shows it online.
-- **Diagnostics** on the website shows firmware `base-1.1.0` after the first boot message.
+- **Diagnostics** on the website shows firmware `base-1.2.0` after the first boot message.
 - **HTTPS is verified** against DigiCert Global Root G2, the root of the `*.netlify.app` certificate (valid until 2038).
   If uploads ever fail with a TLS/connection error while the site works in a browser, Netlify has changed
   certificate authority: replace `ROOT_CA` with the new root (browser padlock → certificate → top of the chain → export PEM).
-- **Feed Now isn't wired up yet.** The field node can't receive commands, so the base node doesn't fetch them,
-  and a web feed request expires with "Nothing was fed". That needs LoRa receive, motor control and an ack on the field node.
+- **Feed Now:** see [Feed Now, end to end](#feed-now-end-to-end). It needs base node `base-1.2.0` or later and field node `field-1.0.0` or later.
+- **Requests:** it asks for feed commands every 10 s and uploads readings every 30 s. Netlify counts every request
+  (2 credits per 10,000, 300 credits a month on the Free plan, and sites pause when they run out). This uses about
+  70 credits a month; asking every 3 s would use about 170 for commands alone.
 
+## Field node firmware
+
+[`firmware/field_node/`](firmware/field_node/) reads the sensors, sends them over LoRa, and runs the feeder.
+
+Libraries: **LoRa** (Sandeep Mistry), **OneWire**, **DallasTemperature**, **LiquidCrystal I2C**, **RTClib** (Adafruit),
+**ESP32Servo** and **HX711** (Bogdan Necula). Board **ESP32 Dev Module**, Serial Monitor at 115200 baud with **Newline**.
+
+| Part | Pins |
+|---|---|
+| Servo gate (MG996R) | signal D27; its own 5 V 2 A supply, grounds joined |
+| Spinner driver (BTS7960) | RPWM D16, LPWM D17, 10k from each to GND |
+| HX711 scale (calibration only) | DT D39 (VN), SCK D13, powered from 3V3 |
+| LoRa | NSS D5, RST D14, DIO0 D2, SCK D18, MISO D19, MOSI D23 |
+| Temperature, turbidity, pH | D4, D34, D35 (10k/20k dividers on D34 and D35) |
+| Buttons UP, DOWN, SELECT, FEED | D32, D33, D25, D26 |
+
+Calibration constants are at the top of the sketch: `TURB_CLEAR_V` is the turbidity sensor's voltage in clean water, and
+`PH_CAL1_*` / `PH_CAL2_*` are the two pH buffers with the Po voltage measured in each. `sendInterval` is 10 s for testing;
+use 60 s or more in the field and raise `LINK_TIMEOUT` in the base node to about 3.5 times that.
+
+Before it will feed, measure the flow rate: `tare` with the empty container, `cal 1000` with a known 1000 g, then `rate 10`,
+put the filled container on the scale, and `done`. Type `help` for every command.
+
+**Amounts are estimates.** The gate is opened for a time worked out from the measured flow rate. Nothing weighs the feed
+during a feeding, so an empty hopper or a blocked pipe still reports the full amount, and no jam alert is raised.
+
+Safety limits: gate open at most 90 s per feed, spinner capped at 50 %, no feeding until the flow rate is measured, outputs
+off first at boot, FEED button or `stop` stops at once. If the program hangs for 5 s, the ESP32 restarts and closes the gate.
+Website and schedule feeds are refused while the gate is open by hand, the spinner is being tested, or a calibration is
+unfinished. Disconnect the spinner's power before putting hands near it: a website command can start it.
+
+## Feed Now, end to end
+
+1. The base node takes the command from the website, but only while it is hearing the field node. Otherwise the command
+   stays queued and expires with "Nothing was fed".
+2. It sends the command over LoRa every 1.7 s until the field node answers or the command expires.
+3. The field node saves the command id in flash **before** moving anything and never runs an id twice (last 10 kept).
+   It refuses a command that is past its expiry or more than an hour ahead, which means its clock is wrong.
+4. The result is saved in flash and sent again until the website has it. The base node confirms a record to the field node
+   only after the website accepted it, so nothing is lost if the base node restarts or the internet is down.
+   Up to 12 records wait; after that the oldest is dropped.
+5. If the power goes out during a website feed, no result is sent, because the amount is unknown. The website shows "no
+   confirmation" and asks you to check the cage. Scheduled and button feeds cut short are logged with no amount.
+
+Scheduled and button feeds are logged on the website the same way. A skipped scheduled feed is logged as 0 g.
+LoRa messages are not signed, so someone nearby with a matching radio could send a feed command; the limits above still apply.
+
+## Roles
 
 | | admin | staff | technician |
 |---|:-:|:-:|:-:|
