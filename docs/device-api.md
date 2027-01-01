@@ -245,7 +245,7 @@ Response `200`:
 
 `firmware/base_node/` in this project is a complete base node sketch built on this contract: it keeps the SD log as the
 upload buffer, converts the field node's Philippine-time timestamps to UTC, uploads in batches of 100, retries with
-back-off, and sends a heartbeat. It doesn't fetch feed commands yet.
+back-off, and sends a heartbeat. Wi-Fi and the device key are entered with AT commands in Serial Monitor. It doesn't fetch feed commands yet.
 
 ## Example base-node loop
 

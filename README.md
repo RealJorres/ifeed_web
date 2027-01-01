@@ -173,10 +173,17 @@ In Atlas **Network Access**, allow Render's outbound IPs (or `0.0.0.0/0` with a 
 [`firmware/base_node/`](firmware/base_node/) is the receiver sketch with Wi-Fi upload added. LoRa reception, the SD log
 and the LCD work as before; a second task on core 0 uploads the SD log to the website.
 
-1. Copy `secrets.example.h` to `secrets.h` (same folder; it's git-ignored) and fill in the Wi-Fi name and password,
-   the device key from `npm run seed`, and the Netlify address (`ifeed.netlify.app`, not the Render one).
-2. Arduino IDE: board **ESP32 Dev Module**; libraries **LoRa** (Sandeep Mistry) and **LiquidCrystal I2C**.
+1. Arduino IDE: board **ESP32 Dev Module**; libraries **LoRa** (Sandeep Mistry) and **LiquidCrystal I2C**.
    Wi-Fi, HTTPS and SD come with the ESP32 board package. Open `base_node.ino` and upload.
+2. Open Serial Monitor at 115200 baud and enter the settings once. They are saved in the ESP32's flash:
+
+   ```
+   AT+WIFI="name","password"
+   AT+KEY=<device key from npm run seed, or Settings → Rotate key>
+   AT+STATUS
+   ```
+
+   For an open network, use `AT+WIFI="name"`.
 3. **Set the field node's clock to Philippine time** (`T2026-12-06 01:20:00` in its Serial Monitor). The base node
    subtracts 8 hours to get UTC. A wrong RTC shows up as `rejected` readings on the base node's Serial Monitor.
 
@@ -187,9 +194,14 @@ How it behaves:
 - **First run starts from new rows**, so bench-test rows already on the card don't reach the website.
   Set `UPLOAD_EXISTING_ROWS_ON_FIRST_RUN = true` to upload them too.
 - **LCD row 4** shows `R:<RSSI> SD:OK WEB:OK`. `WEB:--` = no Wi-Fi, `WEB:KEY` = wrong or rotated device key,
-  `WEB:ERR` = server or connection problem (it retries, backing off from 10 s to 60 s).
+  `WEB:SET` = Wi-Fi or device key not entered yet, `WEB:ERR` = server or connection problem (it retries, backing off from 10 s to 60 s).
+- **No secrets in the source.** The Wi-Fi password and device key are typed in, never compiled in, so the sketch is one file
+  that is safe to share. Serial Monitor never prints them back. They are stored unencrypted in flash, so rotate the key if the
+  board is lost. The website address is `API_HOST` at the top of the sketch.
+- **Unset field clock:** rows dated before 2024 can't be placed in time, so they stay on the SD card and are not uploaded.
+  Serial Monitor says how many were skipped.
 - **Heartbeat:** with nothing to upload it calls `/api/device/ping` every minute, so the site shows it online.
-- **Diagnostics** on the website shows firmware `base-1.0.0` after the first boot message.
+- **Diagnostics** on the website shows firmware `base-1.1.0` after the first boot message.
 - **HTTPS is verified** against DigiCert Global Root G2, the root of the `*.netlify.app` certificate (valid until 2038).
   If uploads ever fail with a TLS/connection error while the site works in a browser, Netlify has changed
   certificate authority: replace `ROOT_CA` with the new root (browser padlock → certificate → top of the chain → export PEM).

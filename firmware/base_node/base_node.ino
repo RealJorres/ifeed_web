@@ -6,12 +6,11 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
+#include <Preferences.h>
 #include <time.h>
 
-#include "secrets.h"
-#include "upload_format.h"
-
-#define FIRMWARE_VERSION "base-1.0.0"
+#define FIRMWARE_VERSION "base-1.1.0"
+#define API_HOST         "ifeed.netlify.app"
 
 #define LORA_SS        5
 #define LORA_RST       14
@@ -73,10 +72,33 @@ const int UPLOAD_BATCH = 100;
 const unsigned long HEARTBEAT_INTERVAL = 60000;
 const unsigned long WIFI_RETRY_INTERVAL = 15000;
 
-enum WebStatus { WEB_NO_WIFI, WEB_OK, WEB_ERROR, WEB_BAD_KEY };
-volatile WebStatus webStatus = WEB_NO_WIFI;
-WebStatus shownWebStatus = WEB_NO_WIFI;
+enum WebStatus { WEB_NOT_SET, WEB_NO_WIFI, WEB_OK, WEB_ERROR, WEB_BAD_KEY };
+volatile WebStatus webStatus = WEB_NOT_SET;
+WebStatus shownWebStatus = WEB_NOT_SET;
 volatile uint32_t readingsUploaded = 0;
+
+const size_t DEVICE_KEY_LEN = 43;
+Preferences prefs;
+SemaphoreHandle_t settingsLock;
+TaskHandle_t uploadTaskHandle = NULL;
+char wifiSsid[33]  = "";
+char wifiPass[65]  = "";
+char deviceKey[DEVICE_KEY_LEN + 1] = "";
+volatile bool wifiChanged = false;
+
+char atLine[160];
+size_t atLen = 0;
+bool atTooLong = false;
+unsigned long lastSerialChar = 0;
+const unsigned long AT_IDLE_MS = 1000;
+
+WiFiClientSecure tls;
+uint32_t uploadPos = 0;
+bool bootEventSent = false;
+bool clockConfigured = false;
+bool wifiWasConnected = false;
+unsigned long lastContact = 0;
+unsigned long lastWifiAttempt = 0;
 
 const char* ROOT_CA = R"PEM(
 -----BEGIN CERTIFICATE-----
@@ -111,6 +133,8 @@ void setup() {
   Serial.printf("iFEED base node %s\n", FIRMWARE_VERSION);
 
   sdLock = xSemaphoreCreateMutex();
+  settingsLock = xSemaphoreCreateMutex();
+  loadSettings();
 
   Wire.begin(21, 22);
   Wire.beginTransmission(LCD_ADDR);
@@ -134,10 +158,13 @@ void setup() {
   lastPacketTime = millis();
   lastRadioRestart = millis();
 
-  xTaskCreatePinnedToCore(uploadTask, "upload", 16384, NULL, 1, NULL, 0);
+  xTaskCreatePinnedToCore(uploadTask, "upload", 16384, NULL, 1, &uploadTaskHandle, 0);
+  Serial.println("Type AT+HELP for the Wi-Fi and website setup commands.");
 }
 
 void loop() {
+  readSerialCommands();
+
   if (!loraReady) {
     if (millis() - lastLoraRetry >= 5000) {
       lastLoraRetry = millis();
@@ -261,6 +288,7 @@ bool initSD() {
   }
 
   Serial.printf("SD OK. Logging to %s\n", LOG_FILE);
+  loadUploadPos();
   return true;
 }
 
@@ -341,6 +369,7 @@ const char* webLabel() {
     case WEB_OK:      return "OK";
     case WEB_BAD_KEY: return "KEY";
     case WEB_ERROR:   return "ERR";
+    case WEB_NOT_SET: return "SET";
     default:          return "--";
   }
 }
@@ -407,21 +436,226 @@ void lcdLine(uint8_t row, const char* text) {
   lcd.print(padded);
 }
 
-WiFiClientSecure tls;
-uint32_t uploadPos = 0;
-bool uploadPosLoaded = false;
-bool bootEventSent = false;
-bool clockConfigured = false;
-unsigned long lastContact = 0;
-unsigned long lastWifiAttempt = 0;
+void loadSettings() {
+  prefs.begin("ifeed", false);
+  prefs.getString("ssid", wifiSsid, sizeof(wifiSsid));
+  prefs.getString("pass", wifiPass, sizeof(wifiPass));
+  prefs.getString("key", deviceKey, sizeof(deviceKey));
+}
+
+bool saveSetting(const char* name, const char* value) {
+  prefs.putString(name, value);
+  return prefs.getString(name, "") == value;
+}
+
+void readSerialCommands() {
+  while (Serial.available()) {
+    char c = (char)Serial.read();
+    lastSerialChar = millis();
+    if (c == '\r' || c == '\n') {
+      finishCommand();
+    } else if (atLen < sizeof(atLine) - 1) {
+      atLine[atLen++] = c;
+    } else {
+      atTooLong = true;
+    }
+  }
+  if (atLen > 0 && millis() - lastSerialChar >= AT_IDLE_MS) finishCommand();
+}
+
+void finishCommand() {
+  atLine[atLen] = '\0';
+  if (atTooLong) Serial.println("ERROR: that line is too long.");
+  else if (atLen > 0) runCommand(atLine);
+  memset(atLine, 0, sizeof(atLine));
+  atLen = 0;
+  atTooLong = false;
+}
+
+void runCommand(char* line) {
+  while (*line == ' ') line++;
+  size_t len = strlen(line);
+  while (len > 0 && line[len - 1] == ' ') line[--len] = '\0';
+
+  if (strcasecmp(line, "AT") == 0) Serial.println("OK");
+  else if (strncasecmp(line, "AT+WIFI=", 8) == 0) setWifi(line + 8);
+  else if (strncasecmp(line, "AT+KEY=", 7) == 0) setDeviceKey(line + 7);
+  else if (strcasecmp(line, "AT+STATUS") == 0) printStatus();
+  else if (strcasecmp(line, "AT+HELP") == 0) printHelp();
+  else Serial.println("ERROR: unknown command. Type AT+HELP.");
+}
+
+bool parseWifi(char* args, const char** ssid, const char** pass) {
+  *pass = "";
+  if (args[0] == '"') {
+    char* end = strstr(args + 1, "\",");
+    *ssid = args + 1;
+    if (end) {
+      *end = '\0';
+      *pass = end + 2;
+    } else {
+      size_t len = strlen(args);
+      if (len < 2 || args[len - 1] != '"') return false;
+      args[len - 1] = '\0';
+    }
+  } else {
+    *ssid = args;
+    char* comma = strchr(args, ',');
+    if (comma) {
+      *comma = '\0';
+      *pass = comma + 1;
+    }
+  }
+
+  char* p = (char*)*pass;
+  size_t passLen = strlen(p);
+  if (passLen >= 2 && p[0] == '"' && p[passLen - 1] == '"') {
+    p[passLen - 1] = '\0';
+    *pass = p + 1;
+    passLen -= 2;
+  }
+  size_t ssidLen = strlen(*ssid);
+  return ssidLen >= 1 && ssidLen <= 32 && (passLen == 0 || (passLen >= 8 && passLen <= 64));
+}
+
+void setWifi(char* args) {
+  const char* ssid;
+  const char* pass;
+  if (!parseWifi(args, &ssid, &pass)) {
+    Serial.println("ERROR: use AT+WIFI=\"name\",\"password\". The password needs at least 8 characters.");
+    return;
+  }
+  bool saved = saveSetting("ssid", ssid) && saveSetting("pass", pass);
+  xSemaphoreTake(settingsLock, portMAX_DELAY);
+  strlcpy(wifiSsid, ssid, sizeof(wifiSsid));
+  strlcpy(wifiPass, pass, sizeof(wifiPass));
+  xSemaphoreGive(settingsLock);
+  wifiChanged = true;
+  xTaskNotifyGive(uploadTaskHandle);
+  Serial.println(saved ? "OK: Wi-Fi saved." : "ERROR: could not save. This Wi-Fi works only until restart.");
+}
+
+void setDeviceKey(const char* key) {
+  size_t len = strlen(key);
+  bool valid = len == DEVICE_KEY_LEN;
+  for (size_t i = 0; i < len && valid; i++) {
+    valid = isalnum((unsigned char)key[i]) || key[i] == '-' || key[i] == '_';
+  }
+  if (!valid) {
+    Serial.printf("ERROR: the device key is %u letters, numbers, - or _. You entered %u characters.\n",
+                  (unsigned)DEVICE_KEY_LEN, (unsigned)len);
+    return;
+  }
+  bool saved = saveSetting("key", key);
+  xSemaphoreTake(settingsLock, portMAX_DELAY);
+  strlcpy(deviceKey, key, sizeof(deviceKey));
+  xSemaphoreGive(settingsLock);
+  xTaskNotifyGive(uploadTaskHandle);
+  Serial.println(saved ? "OK: device key saved." : "ERROR: could not save. This key works only until restart.");
+}
+
+const char* webStatusText() {
+  switch (webStatus) {
+    case WEB_OK:      return "connected";
+    case WEB_BAD_KEY: return "device key refused";
+    case WEB_ERROR:   return "connection problem, retrying";
+    case WEB_NOT_SET: return "setup not finished";
+    default:          return "waiting for Wi-Fi";
+  }
+}
+
+void printStatus() {
+  bool connected = WiFi.status() == WL_CONNECTED;
+  Serial.printf("Firmware:   %s\n", FIRMWARE_VERSION);
+  Serial.printf("Wi-Fi:      %s (%s)\n", wifiSsid[0] ? wifiSsid : "not set", connected ? "connected" : "not connected");
+  Serial.printf("Device key: %s\n", deviceKey[0] ? "saved" : "not set");
+  Serial.printf("Website:    https://%s (%s)\n", API_HOST, webStatusText());
+  Serial.printf("Uploaded:   %lu readings since start\n", (unsigned long)readingsUploaded);
+  Serial.printf("SD card:    %s\n", sdReady ? "OK" : "not working");
+  Serial.printf("LoRa:       %s, %lu packets received\n", loraReady ? "OK" : "not working", (unsigned long)packetsReceived);
+}
+
+void printHelp() {
+  Serial.println("AT+WIFI=\"name\",\"password\"  save the Wi-Fi network");
+  Serial.println("AT+KEY=your-device-key      save the website's device key");
+  Serial.println("AT+STATUS                   show Wi-Fi, website, SD and LoRa status");
+}
+
+const int32_t FIELD_RTC_UTC_OFFSET_SEC = 8 * 3600;
+
+int32_t daysFromCivil(int y, int m, int d) {
+  y -= m <= 2;
+  const int era = (y >= 0 ? y : y - 399) / 400;
+  const int yoe = y - era * 400;
+  const int doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
+  const int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + doe - 719468;
+}
+
+bool manilaTimestampToUnix(const char* text, uint32_t* unixOut) {
+  int y, mo, d, h, mi, s;
+  if (sscanf(text, "%4d-%2d-%2d %2d:%2d:%2d", &y, &mo, &d, &h, &mi, &s) != 6) return false;
+  if (y < 2024 || y > 2099 || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 59) return false;
+  if (h < 0 || mi < 0 || s < 0) return false;
+  const int64_t local = (int64_t)daysFromCivil(y, mo, d) * 86400 + h * 3600 + mi * 60 + s;
+  *unixOut = (uint32_t)(local - FIELD_RTC_UTC_OFFSET_SEC);
+  return true;
+}
+
+void jsonNumber(char* out, size_t outLen, const char* cell, int decimals) {
+  while (*cell == ' ') cell++;
+  if (*cell == '\0') {
+    snprintf(out, outLen, "null");
+    return;
+  }
+  char* end;
+  const double v = strtod(cell, &end);
+  while (*end == ' ' || *end == '\r' || *end == '\n') end++;
+  if (end == cell || *end != '\0' || !isfinite(v)) {
+    snprintf(out, outLen, "null");
+    return;
+  }
+  snprintf(out, outLen, "%.*f", decimals, v);
+}
+
+bool csvRowToJson(char* row, char* out, size_t outLen) {
+  size_t len = strlen(row);
+  while (len > 0 && (row[len - 1] == '\r' || row[len - 1] == '\n')) row[--len] = '\0';
+
+  char* f[10];
+  if (splitCSV(row, f, 10) != 9) return false;
+
+  uint32_t ts;
+  if (!manilaTimestampToUnix(f[0], &ts)) return false;
+
+  char temp[24], turbV[24], turbNtu[24], phV[24], ph[24], rssi[24], snr[24];
+  jsonNumber(temp, sizeof(temp), f[2], 2);
+  jsonNumber(turbV, sizeof(turbV), f[3], 3);
+  jsonNumber(turbNtu, sizeof(turbNtu), f[4], 0);
+  jsonNumber(phV, sizeof(phV), f[5], 3);
+  jsonNumber(ph, sizeof(ph), f[6], 2);
+  jsonNumber(rssi, sizeof(rssi), f[7], 0);
+  jsonNumber(snr, sizeof(snr), f[8], 1);
+
+  const int n = snprintf(out, outLen,
+                         "{\"ts\":%lu,\"temperatureC\":%s,\"turbidityV\":%s,\"turbidityNtu\":%s,"
+                         "\"phV\":%s,\"ph\":%s,\"rssi\":%s,\"snr\":%s}",
+                         (unsigned long)ts, temp, turbV, turbNtu, phV, ph, rssi, snr);
+  return n > 0 && (size_t)n < outLen;
+}
 
 int apiRequest(const char* method, const char* path, const String& body, String* response) {
+  char key[sizeof(deviceKey)];
+  xSemaphoreTake(settingsLock, portMAX_DELAY);
+  memcpy(key, deviceKey, sizeof(key));
+  xSemaphoreGive(settingsLock);
+
   HTTPClient http;
   String url = String("https://") + API_HOST + "/api/device" + path;
   if (!http.begin(tls, url)) return -1;
   http.setConnectTimeout(10000);
   http.setTimeout(15000);
-  http.addHeader("X-Device-Key", DEVICE_KEY);
+  http.addHeader("X-Device-Key", key);
   int code;
   if (body.length() > 0) {
     http.addHeader("Content-Type", "application/json");
@@ -442,18 +676,44 @@ long jsonCount(const String& body, const char* key) {
 }
 
 bool ensureWifi() {
-  if (WiFi.status() == WL_CONNECTED) {
+  if (wifiChanged) {
+    wifiChanged = false;
+    lastWifiAttempt = 0;
+    wifiWasConnected = false;
+    WiFi.disconnect();
+  } else if (WiFi.status() == WL_CONNECTED) {
+    if (!wifiWasConnected) {
+      wifiWasConnected = true;
+      Serial.printf("Wi-Fi: connected, IP %s, signal %d dBm\n", WiFi.localIP().toString().c_str(), (int)WiFi.RSSI());
+    }
     if (!clockConfigured) {
       configTime(0, 0, "pool.ntp.org", "time.google.com");
       clockConfigured = true;
     }
     return true;
   }
+
+  if (wifiWasConnected) {
+    wifiWasConnected = false;
+    Serial.println("Wi-Fi: connection lost. Readings are kept and sent later.");
+  }
   if (lastWifiAttempt == 0 || millis() - lastWifiAttempt >= WIFI_RETRY_INTERVAL) {
-    lastWifiAttempt = millis();
-    Serial.printf("Wi-Fi: connecting to %s...\n", WIFI_SSID);
+    if (lastWifiAttempt != 0) {
+      Serial.println(WiFi.status() == WL_NO_SSID_AVAIL
+                       ? "Wi-Fi: network not found. Check the name; the ESP32 only sees 2.4 GHz networks."
+                       : "Wi-Fi: could not connect. Check the password and the distance to the router.");
+    }
+    char ssid[sizeof(wifiSsid)], pass[sizeof(wifiPass)];
+    xSemaphoreTake(settingsLock, portMAX_DELAY);
+    memcpy(ssid, wifiSsid, sizeof(ssid));
+    memcpy(pass, wifiPass, sizeof(pass));
+    xSemaphoreGive(settingsLock);
+
+    Serial.printf("Wi-Fi: connecting to %s...\n", ssid);
     WiFi.disconnect();
-    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    WiFi.begin(ssid, pass[0] ? pass : NULL);
+    lastWifiAttempt = millis();
+    if (lastWifiAttempt == 0) lastWifiAttempt = 1;
   }
   return false;
 }
@@ -471,7 +731,6 @@ void loadUploadPos() {
     saveUploadPos(uploadPos);
     Serial.printf("Upload: first run, starting at byte %lu of %s\n", (unsigned long)uploadPos, LOG_FILE);
   }
-  uploadPosLoaded = true;
 }
 
 void saveUploadPos(uint32_t pos) {
@@ -494,6 +753,7 @@ int readSdBatch(String& json, uint32_t* nextPos, bool* moreLeft) {
   f.seek(uploadPos);
 
   int count = 0;
+  int skipped = 0;
   bool partialRow = false;
   uint32_t pos = uploadPos;
   char row[ROW_LEN + 8];
@@ -514,10 +774,16 @@ int readSdBatch(String& json, uint32_t* nextPos, bool* moreLeft) {
       break;
     }
     pos = f.position();
-    if (!csvRowToJson(row, item, sizeof(item))) continue;
+    if (!csvRowToJson(row, item, sizeof(item))) {
+      if (strncmp(row, "timestamp", 9) != 0) skipped++;
+      continue;
+    }
     json += count ? "," : "";
     json += item;
     count++;
+  }
+  if (skipped > 0) {
+    Serial.printf("Upload: skipped %d unreadable rows. Check that the field node's clock is set.\n", skipped);
   }
   *moreLeft = !partialRow && f.available() > 0;
   f.close();
@@ -558,7 +824,6 @@ int uploadReadings(bool* moreLeft) {
     }
     *moreLeft = ramTaken < ramCount || sdReady;
   } else if (sdReady) {
-    if (!uploadPosLoaded) loadUploadPos();
     count = readSdBatch(json, &nextPos, moreLeft);
   }
   xSemaphoreGive(sdLock);
@@ -612,25 +877,41 @@ void setWebStatusFromCode(int code) {
     webStatus = WEB_OK;
   } else if (code == 401) {
     webStatus = WEB_BAD_KEY;
-    Serial.println("Website: 401, DEVICE_KEY is wrong or was rotated. Update secrets.h.");
+    Serial.println("Website: 401, the device key is wrong or was rotated. Enter the new one with AT+KEY=");
   } else {
     webStatus = WEB_ERROR;
-    if (code == 403) Serial.println("Website: 403, API_HOST must be the Netlify address, not the Render one.");
+    if (code == 403) Serial.println("Website: 403, the address must be the Netlify address, not the Render one.");
     else if (code < 0) Serial.printf("Website: connection failed (%s)\n", HTTPClient::errorToString(code).c_str());
     else Serial.printf("Website: HTTP %d, will retry\n", code);
   }
 }
 
 void uploadTask(void* param) {
+  WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   tls.setCACert(ROOT_CA);
   unsigned long backoffMs = 0;
 
   for (;;) {
+    xSemaphoreTake(settingsLock, portMAX_DELAY);
+    bool hasWifi = wifiSsid[0] != '\0';
+    bool hasKey = deviceKey[0] != '\0';
+    xSemaphoreGive(settingsLock);
+
+    if (!hasWifi) {
+      webStatus = WEB_NOT_SET;
+      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+      continue;
+    }
     if (!ensureWifi()) {
       webStatus = WEB_NO_WIFI;
-      vTaskDelay(pdMS_TO_TICKS(1000));
+      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+      continue;
+    }
+    if (!hasKey) {
+      webStatus = WEB_NOT_SET;
+      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
       continue;
     }
 
@@ -656,6 +937,6 @@ void uploadTask(void* param) {
       backoffMs = backoffMs == 0 ? 10000 : min(backoffMs * 2, 60000UL);
       waitMs = backoffMs;
     }
-    vTaskDelay(pdMS_TO_TICKS(waitMs));
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(waitMs));
   }
 }
